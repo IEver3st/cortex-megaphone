@@ -1,0 +1,10 @@
+Optional local PA announcements
+
+No audio is shipped by default. This notice keeps the optional packfile directory
+present without manufacturing an announcement or copying unlicensed media.
+
+Supply only recordings you own or are permitted to distribute. Put approved
+ogg/mp3/wav files here, record their origin/licence, configure the local basename,
+duration (1-30 seconds) and volume allowlist in config.lua, then rebuild the UI.
+The server requires the compiled file and never accepts arbitrary URLs or paths.
+An empty allowlist disables prerecorded playback.
