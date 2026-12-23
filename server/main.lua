@@ -3,16 +3,25 @@
 -- vehicle PA, owns the filter flag listeners apply, and ends a lease that
 -- outlives its permission. A lease lasts while the megaphone is out or the PA
 -- is on, renewed every second.
-local C, D = Config, DeviceDomain
+local C, D, T = Config, DeviceDomain, MegaphoneModels
 local RESOURCE = GetCurrentResourceName()
 local FILTER = 'cortex_megaphone'
 local LEASE_MS = 3000
-local RATES = { hold = 500, begin = 250, heartbeat = 400, finish = 0, announce = 1000, stopAnnouncement = 250 }
-local held, leases, rates, bound, mutes = {}, {}, {}, {}, {}
+local RATES = { hold = 500, begin = 250, heartbeat = 400, finish = 0, announce = 1000, stopAnnouncement = 250,
+    style = 250, siren = 250, callout = 500, features = 250 }
+local held, styles, leases, rates, bound, mutes = {}, {}, {}, {}, {}, {}
+local lastPut, HANDOVER = 0, 0.3
+
+local function handover()
+    if not next(held) and os.time() - lastPut > 2 then return end
+    TriggerClientEvent('cortex-megaphone:closing', -1)
+    local from = os.clock()
+    while os.clock() - from < HANDOVER do end
+end
 local models = D.models(C.vehicle.models)
 local serial = 0
 
-MegaphoneServer = { held = held, leases = leases }
+MegaphoneServer = { held = held, styles = styles, leases = leases }
 local S = MegaphoneServer
 
 local function ok(data) return { ok = true, data = data } end
@@ -74,11 +83,16 @@ function S.allowed(src, rule, data)
     return minimum ~= nil and (tonumber(grade) or 0) >= minimum and (not rule.duty or job.onduty == true)
 end
 
+function S.may(src, family, data)
+    return S.allowed(src, C.handheld.access, data) and S.allowed(src, T.access(family), data)
+end
+
 -- Item count; nil when no supported inventory answers (unknown, not zero).
-function S.count(src)
+function S.count(src, names)
+    names = names or C.items
     if GetResourceState('ox_inventory') == 'started' then
         local total = 0
-        for _, name in ipairs(C.items) do
+        for _, name in ipairs(names) do
             local success, amount = pcall(function() return exports.ox_inventory:GetItemCount(src, name) end)
             if not success then return nil end
             total = total + (tonumber(amount) or 0)
@@ -89,7 +103,7 @@ function S.count(src)
         local object = playerObject(src)
         if not object then return nil end
         local total = 0
-        for _, name in ipairs(C.items) do
+        for _, name in ipairs(names) do
             local success, item = pcall(function() return object.Functions.GetItemByName(name) end)
             if not success then return nil end
             total = total + (type(item) == 'table' and tonumber(item.amount) or 0)
@@ -107,9 +121,9 @@ end
 
 -- Whether the item is still on the player. An inventory that does not answer
 -- counts as no megaphone: access is never kept on an unknown answer.
-local function carrying(src)
+local function carrying(src, family)
     if not C.requireItem then return true end
-    local amount = S.count(src)
+    local amount = S.count(src, T.items(family))
     if amount == nil then return false, 'UNAVAILABLE' end
     if amount <= 0 then return false, 'NO_ITEM' end
     return true
@@ -119,8 +133,43 @@ local function native()
     return GetConvar('voice_useNativeAudio', 'false') == 'true' and GetConvarInt('voice_enableSubmix', 1) == 1
 end
 
-local function setHeld(src, on)
+local function familyOf(src) return (T.parse(styles[src])) or 'patrol' end
+
+function S.families(src, player)
+    local result = {}
+    for _, family in ipairs(T.order) do
+        if T.setting(family).enabled ~= false and S.may(src, family, player) and carrying(src, family) then result[family] = true end
+    end
+    return result
+end
+
+local function grant(src, player, data)
+    local pick = type(data.pick) == 'string' and T.families[data.pick] and data.pick or nil
+    local style = T.enabled(data.style) and data.style or C.defaultModel
+    if pick and T.parse(style) ~= pick then style = T.first(pick) end
+    local family = T.parse(style)
+    if T.enabled(style) and S.may(src, family, player) and carrying(src, family) then return style end
+    if pick then return nil, S.may(src, pick, player) and 'NO_ITEM' or 'DENIED' end
+    local denied, missing = false, nil
+    for _, name in ipairs(T.order) do
+        if T.setting(name).enabled ~= false then
+            if not S.may(src, name, player) then denied = true
+            else
+                local present, reason = carrying(src, name)
+                if present then return T.first(name) end
+                missing = missing == 'UNAVAILABLE' and missing or reason
+            end
+        end
+    end
+    return nil, missing or denied and 'DENIED' or 'UNAVAILABLE'
+end
+
+local function setHeld(src, on, style)
     held[src] = on or nil
+    if style then styles[src] = style end
+    if on ~= true and S.sirenOff then S.sirenOff(src) end
+    if on == true and Player(src).state.cxMegaphoneStyle ~= styles[src] then Player(src).state:set('cxMegaphoneStyle', styles[src], true) end
+    if not on then lastPut = os.time() end
     Player(src).state:set('cxMegaphone', on == true and C.othersSeeProp == true, true)
 end
 
@@ -131,7 +180,7 @@ function S.finish(src, reason, quiet)
     leases[src] = nil
     if not lease then return end
     local state = Player(src).state
-    if state.submix == FILTER then state:set('submix', lease.previous ~= FILTER and lease.previous or nil, true) end
+    if lease.filter and state.submix == lease.filter then state:set('submix', lease.previous ~= lease.filter and lease.previous or nil, true) end
     state:set('cxMegaphoneReach', nil, true)
     if not quiet then TriggerClientEvent('cortex-megaphone:interrupt', src, lease.id, reason) end
 end
@@ -172,11 +221,12 @@ function S.context(src, data, lease)
     local mode = lease and lease.mode or data.mode
     if mode == 'handheld' then
         if vehicle ~= 0 or not held[src] then return nil, 'NOT_HOLDING' end
-        if not S.allowed(src, C.handheld.access, player) then return nil, 'DENIED' end
-        local present, missing = carrying(src)
+        local family = familyOf(src)
+        if not S.may(src, family, player) then return nil, 'DENIED' end
+        local present, missing = carrying(src, family)
         if not present then return nil, missing end
-        local range, level = D.reach(C.handheld.ranges, lease and lease.level or data.level)
-        return { mode = mode, range = range, level = level }
+        local range, level = D.reach(T.ranges(family), lease and lease.level or data.level)
+        return { mode = mode, range = range, level = level, family = family }
     elseif mode == 'vehicle' and C.vehicle.enabled then
         if vehicle == 0 or not DoesEntityExist(vehicle) then return nil, 'NO_VEHICLE' end
         if lease then
@@ -227,15 +277,33 @@ local function callback(name, fn)
 end
 S.callback, S.ok, S.fail = callback, ok, fail
 
-callback('hold', function(src)
+callback('hold', function(src, data)
     if S.muted(src) then return fail('MUTED') end
     local ped, player = S.actor(src)
     if not ped then return fail('UNAVAILABLE') end
     if GetVehiclePedIsIn(ped, false) ~= 0 then return fail('ON_FOOT') end
-    if not S.allowed(src, C.handheld.access, player) then return fail('DENIED') end
-    local present, missing = carrying(src)
+    local style, refusal = grant(src, player, data)
+    if not style then return fail(refusal) end
+    setHeld(src, true, style)
+    return ok({ style = style, families = S.families(src, player), features = S.features and S.features(src, player) })
+end)
+
+callback('style', function(src, data)
+    if not held[src] then return fail('NOT_HOLDING') end
+    if not T.enabled(data.style) then return fail('INVALID_REQUEST') end
+    local ped, player = S.actor(src)
+    if not ped then return fail('UNAVAILABLE') end
+    local family = T.parse(data.style)
+    if not S.may(src, family, player) then return fail('DENIED') end
+    local present, missing = carrying(src, family)
     if not present then return fail(missing) end
-    setHeld(src, true)
+    if family ~= familyOf(src) then
+        local lease = leases[src]
+        if lease and lease.mode == 'handheld' then S.finish(src, 'model') end
+        if S.stopAnnouncement then S.stopAnnouncement(src, 'handheld') end
+        if S.sirenOff then S.sirenOff(src) end
+    end
+    setHeld(src, true, data.style)
     return ok()
 end)
 
@@ -262,14 +330,15 @@ callback('begin', function(src, data)
     local now = GetGameTimer()
     local lease = { id = ('%x-%x'):format(serial, math.random(0, 0x7fffffff)), mode = context.mode, range = context.range, level = context.level,
         vehicle = context.vehicle, emergency = context.emergency, bucket = GetPlayerRoutingBucket(src),
-        started = now, renewed = now, previous = state.submix }
+        started = now, renewed = now, previous = state.submix, filter = context.mode == 'vehicle' and FILTER or T.filterName(context.family) }
+    lease.cap = (D.reach(context.mode == 'vehicle' and C.vehicle.ranges or T.ranges(context.family)))
     leases[src] = lease
     -- Older pma versions have no custom-submix registry. The client's flag is
     -- cosmetic capability only; context, access and reach remain server-owned.
-    if data.filter == true and native() then state:set('submix', FILTER, true) end
+    if data.filter == true and lease.filter and native() then state:set('submix', lease.filter, true) end
     -- Listeners set this speaker's volume while it is set (client/hearing.lua),
     -- never past the mode's furthest step, whatever step the speaker picks.
-    state:set('cxMegaphoneReach', (D.reach(C[context.mode].ranges)), true)
+    state:set('cxMegaphoneReach', lease.cap, true)
     if C.audit.broadcasts and MegaphoneAudit then
         MegaphoneAudit.log('broadcast', context.mode == 'vehicle' and 'Vehicle PA broadcast' or 'Megaphone broadcast',
             { Player = MegaphoneAudit.actor(src), Reach = ('%d m'):format(math.floor(context.range)) })
@@ -298,19 +367,24 @@ callback('finish', function(src, data)
 end)
 
 -- Inventory use: the inventory has already proved the item is there.
-local function use(src)
+local function use(src, item)
     if S.muted(src) then TriggerClientEvent('cortex-megaphone:stop', src, 'muted'); return false end
     local ped, player = S.actor(src)
     if not ped then TriggerClientEvent('cortex-megaphone:stop', src, 'unavailable'); return false end
-    if not S.allowed(src, C.handheld.access, player) then TriggerClientEvent('cortex-megaphone:stop', src, 'denied'); return false end
-    TriggerClientEvent('cortex-megaphone:use', src)
+    local name = type(item) == 'table' and item.name or type(item) == 'string' and item or nil
+    local pick = name and T.itemFamily(name) or nil
+    if pick and not S.may(src, pick, player) then TriggerClientEvent('cortex-megaphone:stop', src, 'denied'); return false end
+    if not pick and not S.allowed(src, C.handheld.access, player) then
+        TriggerClientEvent('cortex-megaphone:stop', src, 'denied'); return false
+    end
+    TriggerClientEvent('cortex-megaphone:use', src, pick)
     return true
 end
 
 -- ox_inventory without a framework: give the item `consume = 0` and
 -- `server = { export = 'cortex-megaphone.useItem' }`.
-exports('useItem', function(event, _, inventory)
-    if event == 'usingItem' and type(inventory) == 'table' and D.integer(inventory.id, 1, 65535) then use(inventory.id) end
+exports('useItem', function(event, item, inventory)
+    if event == 'usingItem' and type(inventory) == 'table' and D.integer(inventory.id, 1, 65535) then use(inventory.id, item) end
 end)
 
 local function register()
@@ -320,7 +394,7 @@ local function register()
         or function(name) return qb.Functions.CanUseItem(name) end
     local create = kind == 'qbx' and function(name) exports.qbx_core:CreateUseableItem(name, use) end
         or function(name) qb.Functions.CreateUseableItem(name, use) end
-    for _, name in ipairs(C.items) do
+    for _, name in ipairs(T.allItems()) do
         if not bound[name] then
             local success, owner = pcall(canUse, name)
             -- A registration we left behind (restart, crash) is ours to replace;
@@ -349,10 +423,11 @@ CreateThread(function()
         if sweep >= 5 then
             sweep = 0
             for src in pairs(held) do
-                local ped = S.actor(src)
+                local ped, player = S.actor(src)
                 local present, missing = true, nil
-                if ped then present, missing = carrying(src) end
+                if ped then present, missing = carrying(src, familyOf(src)) end
                 if not ped then stop(src, 'unavailable')
+                elseif not S.allowed(src, T.access(familyOf(src)), player) then stop(src, 'denied')
                 elseif not present then stop(src, missing == 'NO_ITEM' and 'no_item' or 'no_inventory')
                 -- Nobody holds a megaphone in a seat; a lost put-away must not
                 -- leave one in this hand for everyone else.
@@ -364,7 +439,7 @@ end)
 
 AddEventHandler('playerDropped', function()
     local src = source
-    leases[src], held[src] = nil, nil
+    leases[src], held[src], styles[src] = nil, nil, nil
     if S.stopAnnouncement then S.stopAnnouncement(src) end
     local prefix = src .. ':'
     for key in pairs(rates) do if key:sub(1, #prefix) == prefix then rates[key] = nil end end
@@ -387,6 +462,8 @@ AddEventHandler('onResourceStop', function(name)
         return
     end
     if name ~= RESOURCE then return end
+    S.stopping = true
+    handover()
     for src in pairs(leases) do S.finish(src, 'stopped', true) end
     for src in pairs(held) do Player(src).state:set('cxMegaphone', false, true) end
     if GetResourceState('qbx_core') ~= 'started' then return end
@@ -397,5 +474,22 @@ AddEventHandler('onResourceStop', function(name)
         end
     end
 end)
+
+local owned = {
+    cxMegaphone = function(src) return held[src] == true and C.othersSeeProp == true or nil end,
+    cxMegaphoneStyle = function(src) return styles[src] end,
+    cxMegaphoneReach = function(src) return leases[src] and leases[src].cap end,
+    cxMegaphoneSiren = function(src) return S.sounding and S.sounding(src) or nil end,
+}
+for key, expected in pairs(owned) do
+    AddStateBagChangeHandler(key, '', function(bag, _, value)
+        local src = tonumber((bag:gsub('^player:', '')), 10)
+        if not src or S.stopping or (value or nil) == expected(src) then return end
+        SetTimeout(0, function()
+            if S.stopping or GetPlayerPed(src) == 0 then return end
+            Player(src).state:set(key, expected(src), true)
+        end)
+    end)
+end
 
 CreateThread(function() Wait(0); register() end)

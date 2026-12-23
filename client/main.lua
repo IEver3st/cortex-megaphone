@@ -3,15 +3,16 @@
 -- range, so whatever the player says on their own push to talk (or voice
 -- activity) goes out through it. Nothing here keys the microphone. The server
 -- lease decides whether that may go on and which filter listeners apply.
-local C, D = Config, DeviceDomain
+local C, D, T, R, P = Config, DeviceDomain, MegaphoneModels, MegaphoneRig, MegaphonePose
 local RESOURCE = GetCurrentResourceName()
 local FILTER = 'cortex_megaphone'
 local UNARMED = GetHashKey('WEAPON_UNARMED')
 local models = D.models(C.vehicle.models)
 
-Megaphone = { holding = false, stopped = false, announcing = nil }
+Megaphone = { holding = false, stopped = false, announcing = nil, siren = false, families = nil }
 local M = Megaphone
-local prop, busy, equip = nil, false, 0
+local rig, pose, leaving, busy, equip = nil, nil, nil, false, 0
+local raiseUntil, bracing = 0, false
 local pending, active, lease, token, mode = false, false, nil, 0, nil
 local filterId, radioActive, canMuteCall, ackAt = nil, false, nil, 0
 local filterReady, filterNotice = false, nil
@@ -23,9 +24,19 @@ local setPA
 
 -- Reach step per mode, remembered between sessions.
 local levels = {}
-for _, kind in ipairs({ 'handheld', 'vehicle' }) do
-    local saved, count = GetResourceKvpInt('level:' .. kind), #C[kind].ranges
-    levels[kind] = saved >= 1 and saved <= count and saved or count
+local savedStyle = GetResourceKvpString and GetResourceKvpString('style')
+M.style = C.modelMenu and T.enabled(savedStyle) and savedStyle or C.defaultModel
+
+local function family() return (T.parse(M.style)) or 'patrol' end
+local function slot(kind) return kind == 'vehicle' and 'vehicle' or T.families[family()].level end
+local function ranges(kind) return kind == 'vehicle' and C.vehicle.ranges or T.ranges(family()) end
+local function level(kind)
+    local key, count = slot(kind), #ranges(kind)
+    if not levels[key] then
+        local saved = GetResourceKvpInt('level:' .. key)
+        levels[key] = saved >= 1 and saved <= count and saved or count
+    end
+    return math.min(levels[key], count)
 end
 
 -- Weapon wheel, scroll, attack, aim, melee and phone stay off while the megaphone
@@ -53,6 +64,9 @@ local text = {
     unknown_announcement = 'notify.unknownAnnouncement',
     staff = 'notify.staff',
     muted = 'notify.muted',
+    model_denied = 'notify.modelDenied',
+    callout_denied = 'notify.calloutDenied',
+    cooldown = 'notify.cooldown',
 }
 
 local function notify(key, kind)
@@ -71,6 +85,9 @@ local function request(name, payload)
     if not ok or type(result) ~= 'table' then return { ok = false, error = { code = 'UNKNOWN_OUTCOME' } } end
     return result
 end
+
+M.request = request
+M.notify = notify
 
 local function code(result) return type(result.error) == 'table' and result.error.code or 'UNKNOWN_OUTCOME' end
 
@@ -133,7 +150,7 @@ end
 -- Player settings (Cortex settings > Megaphone): when the controls legend shows,
 -- and whether the megaphone tag is drawn. Defaults follow config.lua.
 local TAB = 'cortex-megaphone'
-local prefs = { legend = C.legend.mode or 'off', overlay = true }
+local prefs = { legend = C.legend.mode or 'off', overlay = true, raise = C.raise }
 local function readPrefs()
     local function read(key, fallback)
         local ok, value = pcall(function() return exports['cortex-lib']:getTabSetting(TAB, key) end)
@@ -143,6 +160,8 @@ local function readPrefs()
     local legend = read('legend', C.legend.mode or 'off')
     prefs.legend = (legend == 'equip' or legend == 'always' or legend == 'off') and legend or (C.legend.mode or 'off')
     prefs.overlay = read('overlay', true) ~= false
+    local raise = read('raise', C.raise)
+    prefs.raise = (raise == 'talk' or raise == 'always') and raise or C.raise
 end
 
 local function publish(values)
@@ -156,18 +175,19 @@ end
 function M.render(status)
     local live = active and talking
     local kind = not active and M.announcing or (mode == 'vehicle' and 'vehicle' or 'handheld')
-    local range = D.reach(C[kind].ranges, levels[kind])
+    local range = D.reach(ranges(kind), level(kind))
+    local tone = M.siren and 'siren' or M.callout and 'callout'
     publish({
         visible = prefs.overlay and (M.holding or paOn or pending or active or M.announcing ~= nil),
-        status = status or (live and 'broadcasting' or pending and 'pending' or M.announcing and 'announcement' or 'ready'),
+        status = status or tone or (live and 'broadcasting' or pending and 'pending' or M.announcing and 'announcement' or 'ready'),
         broadcasting = live, pending = pending, variant = kind,
-        range = math.floor(range), level = levels[kind], levels = #C[kind].ranges, voice = voiceReady(),
+        range = math.floor(range), level = level(kind), levels = #ranges(kind), voice = voiceReady(),
     })
 end
 local render = M.render
 
 -- The overlay's words, in the active language, once per NUI load.
-local OVERLAY = { 'megaphone', 'vehicle', 'live', 'playing', 'noVoice', 'metres', 'reach' }
+local OVERLAY = { 'megaphone', 'vehicle', 'live', 'playing', 'siren', 'callout', 'noVoice', 'metres', 'reach' }
 local function overlayText()
     local text = {}
     for _, key in ipairs(OVERLAY) do text[key] = L('overlay.' .. key) end
@@ -192,12 +212,13 @@ end
 
 -- What the player would speak through right now: the megaphone in hand, else a
 -- PA seat. `kind` limits it to one of the two.
-local function context(kind)
+local context
+function context(kind)
     local ped = PlayerPedId()
-    if kind ~= 'vehicle' and M.holding and not IsPedInAnyVehicle(ped, false) then return { mode = 'handheld', level = levels.handheld } end
+    if kind ~= 'vehicle' and M.holding and not IsPedInAnyVehicle(ped, false) then return { mode = 'handheld', level = level('handheld') } end
     if kind == 'handheld' then return end
     local vehicle, emergency = paVehicle(ped)
-    if vehicle then return { mode = 'vehicle', netId = VehToNet(vehicle), emergency = emergency, level = levels.vehicle }, vehicle end
+    if vehicle then return { mode = 'vehicle', netId = VehToNet(vehicle), emergency = emergency, level = level('vehicle') }, vehicle end
 end
 
 local function traceTalk(stage, payload, result)
@@ -206,7 +227,7 @@ local function traceTalk(stage, payload, result)
     local inVehicle = IsPedInAnyVehicle(ped, false)
     local outcome = result and (result.ok and 'OK' or code(result)) or '-'
     print(('[%s][arm-diag-1] %s holding=%s pa=%s prop=%s inVehicle=%s(%s) vehicle=%s mode=%s result=%s talking=%s nui=%s'):format(
-        RESOURCE, stage, tostring(M.holding), tostring(paOn), tostring(prop), tostring(inVehicle), type(inVehicle),
+        RESOURCE, stage, tostring(M.holding), tostring(paOn), tostring(rig and rig.prop), tostring(inVehicle), type(inVehicle),
         tostring(GetVehiclePedIsIn(ped, false)), payload and payload.mode or 'none', tostring(outcome),
         tostring(speaking()), tostring(IsNuiFocused())))
     if result then
@@ -218,6 +239,9 @@ local function traceTalk(stage, payload, result)
             type(server) == 'table' and tostring(server.qbx) or '-', type(server) == 'table' and tostring(server.qb) or '-'))
     end
 end
+
+M.context = function(kind) return context(kind) end
+M.paVehicle = paVehicle
 
 local voice = MegaphoneVoice.new({
     ready = voiceReady,
@@ -270,12 +294,13 @@ end
 local function step(delta)
     local kind = wanted()
     if not kind then return end
-    local level = math.max(1, math.min(#C[kind].ranges, levels[kind] + delta))
-    if level == levels[kind] then return end
-    levels[kind] = level
-    SetResourceKvpInt('level:' .. kind, level)
+    local now = level(kind)
+    local target = math.max(1, math.min(#ranges(kind), now + delta))
+    if target == now then return end
+    levels[slot(kind)] = target
+    SetResourceKvpInt('level:' .. slot(kind), target)
     PlaySoundFrontend(-1, 'NAV_UP_DOWN', 'HUD_FRONTEND_DEFAULT_SOUNDSET', true)
-    local range = D.reach(C[kind].ranges, level)
+    local range = D.reach(ranges(kind), target)
     if active and lease and mode == kind then
         -- Another resource that took over proximity keeps it; the lease ends
         -- rather than overwrite that range.
@@ -357,7 +382,7 @@ local function arm(kind)
         end
         failures, pending, active = 0, false, true
         -- A reach step taken while the lease was in flight applies now.
-        local range = D.reach(C[kind].ranges, levels[kind])
+        local range = D.reach(ranges(kind), level(kind))
         if range ~= lease.range and pcall(function() exports['pma-voice']:overrideProximityRange(range + 0.0, true) end) then
             lease.range = range
         end
@@ -373,6 +398,7 @@ local function blocker()
     if radioActive or LocalPlayer.state.radioActive then return 'radio' end
     if inCall() then return 'in_call' end
     if M.announcing or asking then return 'announcing' end
+    if M.switching then return 'switching' end
     local proximity = LocalPlayer.state.proximity or {}
     if proximity.mode == 'Custom' or LocalPlayer.state.disableProximity == true then return 'busy' end
 end
@@ -451,6 +477,7 @@ function setPA(on, quiet)
         if pending or active then finish() end
         paOn, paCar, mode = true, vehicle, 'vehicle'
         session()
+        if M.loadFeatures then M.loadFeatures() end
     else
         paOn, paCar = false, nil
         if mode == 'vehicle' then
@@ -462,57 +489,45 @@ function setPA(on, quiet)
     if not M.stopped then render() end
 end
 
-local function loaded(load, check, timeout)
-    load()
-    local deadline = GetGameTimer() + timeout
-    while not check() do
-        if GetGameTimer() > deadline then return false end
-        Wait(0)
-    end
-    return true
-end
-
--- The hand models in order: ours, then the fallback.
-function M.propModels()
-    local list = { GetHashKey(C.prop.model) }
-    if C.prop.fallback then list[2] = GetHashKey(C.prop.fallback) end
-    return list
-end
-
--- Loads the first hand model that is in the game's data and loads in time, so a
--- missing or broken stream falls back to the game's megaphone. `wanted`, when
--- given, is asked before each model: once it says no, nothing more loads.
--- Returns the model's hash.
-function M.loadProp(timeout, wanted)
-    for _, model in ipairs(M.propModels()) do
-        if wanted and not wanted() then return end
-        if IsModelInCdimage(model) then
-            if loaded(function() RequestModel(model) end, function() return HasModelLoaded(model) end, timeout) then
-                return model
-            end
-            SetModelAsNoLongerNeeded(model)
-        end
-    end
+local function clearHand()
+    R.remove(leaving)
+    leaving = nil
 end
 
 local function removeProp()
-    if prop and DoesEntityExist(prop) then
-        DetachEntity(prop, false, true)
-        DeleteEntity(prop)
-    end
-    prop = nil
+    R.remove(rig)
+    rig = nil
+end
+
+local function endPose()
+    if pose then pose:stop() end
+    pose = nil
 end
 
 -- Always leaves an empty hand: the prop and animation go first, before anything
 -- that could fail, and an orphan prop is removed even when nothing is held.
 function M.putAway(reason, quiet)
     equip = equip + 1 -- also cancels a take-out still loading, and any old hold loop
-    if not M.holding and not prop then return end
+    if not M.holding and not rig then return end
     local armed = mode == 'handheld' and (pending or active)
     M.holding = false
-    removeProp()
-    StopAnimTask(PlayerPedId(), C.anim.dict, C.anim.clip, 2.0)
-    RemoveAnimDict(C.anim.dict)
+    M.pick, M.switching, M.callout, raiseUntil = nil, false, nil, 0
+    if M.sirenOff then M.sirenOff() end
+    M.siren = false
+    if M.closeMenu then M.closeMenu() end
+    local wait = reason == 'put_away' and pose and pose.prefix and pose:stow() or 0
+    if wait > 0 then
+        clearHand()
+        local last, mine = pose, rig
+        leaving, rig, pose = rig, nil, nil
+        SetTimeout(wait, function()
+            if leaving == mine then clearHand() end
+            if not M.holding then last:stop(busy) end
+        end)
+    else
+        removeProp()
+        endPose()
+    end
     if armed then finish() end
     if mode == 'handheld' then mode = nil end
     if not quiet then TriggerServerEvent('cortex-megaphone:put', reason) end
@@ -524,19 +539,29 @@ local function blocked(ped)
         or IsPedCuffed(ped) or GetSelectedPedWeapon(ped) ~= UNARMED
 end
 
-local function play(ped)
-    TaskPlayAnim(ped, C.anim.dict, C.anim.clip, 4.0, 4.0, -1, C.anim.flag, 0.0, false, false, false)
+function M.raise(ms)
+    raiseUntil = math.max(raiseUntil, GetGameTimer() + ms)
+end
+
+local function updatePose(now)
+    if not pose then return end
+    if (active and talking) or M.announcing == 'handheld' or M.siren then M.raise(650) end
+    pose:raise(prefs.raise == 'always' or bracing or now < raiseUntil)
+    pose:tick(now)
 end
 
 -- One frame with the megaphone out. Returns a reason once it has to go away.
 local function holdFrame(state)
     reachInput()
     local now = GetGameTimer()
+    bracing = IsDisabledControlPressed(0, 25)
+    if M.sirenInput then M.sirenInput(now) end
+    updatePose(now)
     if now - state.checked < 250 then return end
     state.checked = now
     local ped = PlayerPedId()
-    if blocked(ped) or not prop or not DoesEntityExist(prop) or not IsEntityAttachedToEntity(prop, ped) then return 'interrupted' end
-    if not IsEntityPlayingAnim(ped, C.anim.dict, C.anim.clip, 3) and not IsPedRagdoll(ped) and not IsPedFalling(ped) then play(ped) end
+    if blocked(ped) or not R.held(rig, ped) then return 'interrupted' end
+    if pose and not pose:playing() and not IsPedRagdoll(ped) and not IsPedFalling(ped) then pose:resume() end
 end
 
 -- While the megaphone is out: game controls held off every frame; four times
@@ -559,7 +584,7 @@ end
 -- The take-out after its guards. True once the megaphone is in hand; `attempt`
 -- records whether the server already marked it held.
 local function equipNow(mine, attempt)
-    local result = request('hold')
+    local result = request('hold', { style = M.style, pick = M.pick })
     attempt.granted = result.ok == true
     if mine ~= equip then return end -- put away or revoked meanwhile
     if not result.ok then
@@ -570,25 +595,29 @@ local function equipNow(mine, attempt)
         end
         return
     end
-    local model = M.loadProp(4000, function() return mine == equip and not M.stopped end)
-    local ready = model ~= nil
-        and loaded(function() RequestAnimDict(C.anim.dict) end, function() return HasAnimDictLoaded(C.anim.dict) end, 4000)
+    local granted = type(result.data) == 'table' and result.data or {}
+    if T.parse(granted.style) then M.style = granted.style end
+    M.accepted = M.style
+    M.families = type(granted.families) == 'table' and granted.families or nil
+    M.features = type(granted.features) == 'table' and granted.features or {}
+    local model = R.load(M.style, 4000, function() return mine == equip and not M.stopped end)
     local ped = PlayerPedId()
+    local dict, prefix
+    if model then dict, prefix = P.request(ped, model, 4000) end
+    local ready = dict ~= nil
     if not ready or M.stopped or mine ~= equip or IsPedInAnyVehicle(ped, true) or IsEntityDead(ped) then
-        if model then SetModelAsNoLongerNeeded(model) end
+        R.free(model)
         if not ready and mine == equip and not M.stopped then notify('unavailable') end
         return
     end
     SetCurrentPedWeapon(ped, UNARMED, true)
-    local at = GetEntityCoords(ped)
-    prop = CreateObject(model, at.x, at.y, at.z + 0.2, false, false, false)
-    SetModelAsNoLongerNeeded(model)
-    if not prop or prop == 0 then prop = nil; return end
-    SetEntityCollision(prop, false, false)
-    local o, r = C.prop.offset, C.prop.rotation
-    AttachEntityToEntity(prop, ped, GetPedBoneIndex(ped, C.prop.bone), o.x + 0.0, o.y + 0.0, o.z + 0.0,
-        r.x + 0.0, r.y + 0.0, r.z + 0.0, true, true, false, true, 1, true)
-    play(ped)
+    clearHand()
+    rig = R.attach(ped, model)
+    R.free(model)
+    if not rig then return end
+    R.seat(ped, rig)
+    pose = P.new(ped, dict, prefix)
+    pose:begin()
     M.holding = true
     return true
 end
@@ -600,6 +629,7 @@ function M.takeOut()
     if IsEntityDead(ped) or IsPedSwimming(ped) or IsPedCuffed(ped) or IsPedRagdoll(ped) then notify('unavailable'); return end
     busy = true
     equip = equip + 1
+    if not C.modelMenu and not M.pick and not M.fixed then M.style = C.defaultModel end
     local mine, attempt = equip, {}
     local ok, done = pcall(equipNow, mine, attempt)
     busy = false
@@ -615,14 +645,64 @@ function M.takeOut()
     if not ok then print(('[%s] take out: %s'):format(RESOURCE, tostring(done))) end
     -- Nothing stays behind: no prop, no animation, and no held flag that would
     -- show other players a megaphone in this hand.
-    if M.holding or prop then
+    if M.holding or rig then
         M.holding = false
         removeProp()
-        StopAnimTask(PlayerPedId(), C.anim.dict, C.anim.clip, 2.0)
+        endPose()
     end
     if attempt.granted and not M.stopped then TriggerServerEvent('cortex-megaphone:put', 'failed') end
     if not ok then notify('unavailable') end
 end
+
+function M.swap(style, pinned)
+    if not T.enabled(style) or style == M.style and rig then return false end
+    if M.families and not M.families[(T.parse(style))] then return false end
+    local before, was = family(), rig and rig.style or M.style
+    local function save() if not pinned and SetResourceKvp then SetResourceKvp('style', style) end end
+    M.style = style
+    if not M.holding then save(); return true end
+    local mine = equip
+    if family() ~= before then
+        M.switching = true
+        if M.sirenOff then M.sirenOff() end
+        if mode == 'handheld' and (pending or active) then finish() end
+    end
+    local function undo()
+        if M.holding and mine == equip and M.style == style then
+            M.style = was
+            if family() == T.parse(M.accepted) then M.switching = false end
+            render()
+        end
+        return false
+    end
+    local ped = PlayerPedId()
+    local model = R.load(style, 3000, function() return M.holding and mine == equip and M.style == style end)
+    if not model then return undo() end
+    local dict, prefix = P.request(ped, model, 3000)
+    if not dict or not M.holding or mine ~= equip or M.style ~= style then R.free(model); return undo() end
+    local fresh = R.attach(ped, model)
+    R.free(model)
+    if not fresh then return undo() end
+    local old = rig
+    rig = fresh
+    R.seat(ped, rig)
+    R.remove(old)
+    if not pose or pose.prefix ~= prefix or pose.dict ~= dict then
+        local past = pose
+        pose = P.new(ped, dict, prefix)
+        pose:resume()
+        if past and past.dict ~= dict then RemoveAnimDict(past.dict) end
+    end
+    save()
+    render()
+    return true
+end
+
+function M.settled(style)
+    M.accepted, M.switching, retryAt = style, false, 0
+end
+
+function M.emitter() return rig and rig.prop or PlayerPedId() end
 
 function M.toggle()
     -- Using the item again while it is still coming out cancels the take-out.
@@ -670,8 +750,9 @@ local function mapper(key)
 end
 local function padMapper(key) return (key == 'L2_INDEX' or key == 'R2_INDEX') and 'PAD_ANALOGBUTTON' or 'PAD_DIGITALBUTTONANY' end
 local function free() return not M.stopped and not IsPauseMenuActive() and not IsNuiFocused() end
-local function putAwayPressed() if M.holding and free() then M.putAway('put_away') end end
-local function reachPressed(delta) return function() if free() then step(delta) end end end
+local function browsing() return M.menuOpen or GetGameTimer() - (M.menuClosedAt or -1000) < 250 end
+local function putAwayPressed() if M.holding and free() and not browsing() then M.putAway('put_away') end end
+local function reachPressed(delta) return function() if free() and not browsing() then step(delta) end end end
 -- With no PA seat the key does nothing, so it stays free for other uses.
 local function paPressed()
     if not free() then return end
@@ -694,12 +775,26 @@ RegisterCommand('cortexmegaphone_reachuppad', reachPressed(1), false)
 RegisterKeyMapping('cortexmegaphone_reachuppad', L('keymap.reachUpPad'), padMapper(K.reachUpPad), K.reachUpPad)
 RegisterCommand('cortexmegaphone_reachdownpad', reachPressed(-1), false)
 RegisterKeyMapping('cortexmegaphone_reachdownpad', L('keymap.reachDownPad'), padMapper(K.reachDownPad), K.reachDownPad)
+local function menuPressed() if free() and M.openMenu then M.openMenu() end end
+RegisterCommand('cortexmegaphone_menu', menuPressed, false)
+RegisterKeyMapping('cortexmegaphone_menu', L('keymap.menu'), mapper(K.menu), K.menu)
+RegisterCommand('cortexmegaphone_menupad', function() if not browsing() then menuPressed() end end, false)
+RegisterKeyMapping('cortexmegaphone_menupad', L('keymap.menuPad'), padMapper(K.menuPad), K.menuPad)
 if C.debug == true then
     RegisterCommand('cortexmegaphonediag', function() traceTalk('snapshot', (context())) end, false)
     traceTalk('loaded', (context()))
 end
 
-RegisterNetEvent('cortex-megaphone:use', M.toggle)
+RegisterNetEvent('cortex-megaphone:use', function(pick)
+    pick = type(pick) == 'string' and T.families[pick] and pick or nil
+    if pick and M.holding and family() ~= pick then M.putAway('put_away'); Wait(700) end
+    if not M.holding and not busy then M.pick = pick end
+    if M.pick and family() ~= M.pick and not M.holding and not busy then
+        local saved = GetResourceKvpString and GetResourceKvpString('style:' .. M.pick)
+        M.style = T.parse(saved) == M.pick and saved or T.first(M.pick)
+    end
+    M.toggle()
+end)
 
 RegisterNetEvent('cortex-megaphone:stop', function(reason)
     local was = M.holding
@@ -721,22 +816,38 @@ RegisterNetEvent('cortex-megaphone:interrupt', function(id)
     retryAt = GetGameTimer() + 1000
 end)
 
+local extraFilters = {}
+local function makeFilter(name, values)
+    local id = CreateAudioSubmix(name)
+    if not id or id < 0 then return nil end
+    SetAudioSubmixEffectRadioFx(id, 0)
+    SetAudioSubmixEffectParamInt(id, 0, GetHashKey('default'), 1)
+    SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('freq_low'), values.low + 0.0)
+    SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('freq_hi'), values.high + 0.0)
+    SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('rm_mix'), values.mix + 0.0)
+    SetAudioSubmixOutputVolumes(id, 0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0)
+    AddAudioSubmixOutput(id, 0)
+    return id
+end
+
 local function registerFilter()
     filterReady = false
     local state = GetResourceState('pma-voice')
     if state ~= 'started' and state ~= 'starting' then return end
     if GetConvar('voice_useNativeAudio', 'false') ~= 'true' or GetConvarInt('voice_enableSubmix', 1) ~= 1 then filterId = nil; return end
     if not filterId then
-        local id = CreateAudioSubmix('CortexMegaphone')
-        if not id or id < 0 then return end
-        SetAudioSubmixEffectRadioFx(id, 0)
-        SetAudioSubmixEffectParamInt(id, 0, GetHashKey('default'), 1)
-        SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('freq_low'), C.filter.low + 0.0)
-        SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('freq_hi'), C.filter.high + 0.0)
-        SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('rm_mix'), C.filter.mix + 0.0)
-        SetAudioSubmixOutputVolumes(id, 0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0)
-        AddAudioSubmixOutput(id, 0)
+        local id = makeFilter('CortexMegaphone', C.filter)
+        if not id then return end
         filterId = id
+    end
+    for _, name in ipairs(T.order) do
+        local values, key = T.setting(name).filter, T.filterName(name)
+        if type(values) == 'table' and T.setting(name).enabled ~= false then
+            extraFilters[key] = extraFilters[key] or makeFilter('CortexMegaphone' .. name, values)
+            if extraFilters[key] then
+                pcall(function() exports['pma-voice']:registerCustomSubmix(function() return { key, extraFilters[key] } end) end)
+            end
+        end
     end
     local ok, err = pcall(function() exports['pma-voice']:registerCustomSubmix(function() return { FILTER, filterId } end) end)
     filterReady = ok
@@ -765,7 +876,7 @@ AddStateBagChangeHandler('submix', '', function(bag, _, value)
     local id = tonumber((bag:gsub('^player:', '')), 10)
     if not id or id == me then return end
     changes[id] = (changes[id] or 0) + 1
-    if value == FILTER then filtered[id] = true; return end
+    if value == FILTER or extraFilters[value] then filtered[id] = true; return end
     if not filtered[id] then return end
     filtered[id] = nil
     if value ~= nil or not sharedCall(id) then return end
@@ -794,27 +905,32 @@ AddEventHandler('onClientResourceStart', function(name)
     if name == 'pma-voice' then canMuteCall, filterNotice = nil, nil; release(); registerFilter() end
 end)
 
-AddEventHandler('onClientResourceStop', function(name)
-    if name == 'pma-voice' then filterReady = false; release(); return end
-    if name ~= RESOURCE then return end
-    -- Synchronous: put the voice back first, then the prop and animation.
+local function shut()
     M.stopped = true
     release()
     if legendShown and lib and lib.hideHelp then pcall(lib.hideHelp) end
-    if M.holding or prop then
+    clearHand()
+    if M.holding or rig then
         M.holding = false
         removeProp()
-        StopAnimTask(PlayerPedId(), C.anim.dict, C.anim.clip, 2.0)
+        endPose()
     end
+end
+
+RegisterNetEvent('cortex-megaphone:closing', shut)
+
+AddEventHandler('onClientResourceStop', function(name)
+    if name == 'pma-voice' then filterReady = false; release(); return end
+    if name == RESOURCE then shut() end
 end)
 
 -- A megaphone an earlier run of this resource left on the player's hand. Ours
 -- are local objects, so networked props from emote menus are left alone.
 CreateThread(function()
     local ped, ours = PlayerPedId(), {}
-    for _, model in ipairs(M.propModels()) do ours[D.hash(model)] = true end
+    for _, model in ipairs(R.hashes()) do ours[D.hash(model)] = true end
     for _, object in ipairs(GetGamePool('CObject')) do
-        if object ~= prop and ours[D.hash(GetEntityModel(object))] and not NetworkGetEntityIsNetworked(object)
+        if not (rig and (object == rig.prop or object == rig.mic)) and ours[D.hash(GetEntityModel(object))] and not NetworkGetEntityIsNetworked(object)
             and IsEntityAttachedToEntity(object, ped) then
             DetachEntity(object, false, true)
             DeleteEntity(object)
@@ -832,8 +948,12 @@ local function legendRows(pad, kind)
     local rows = {}
     if kind == 'vehicle' then rows[1] = { label = L('legend.pa'), value = paKey(pad) } end
     rows[#rows + 1] = { label = L('legend.talk'), value = talkKey(pad) }
-    if #C[kind].ranges > 1 then rows[#rows + 1] = { label = L('legend.reach'), value = reachKeys(pad) } end
+    if #ranges(kind) > 1 then rows[#rows + 1] = { label = L('legend.reach'), value = reachKeys(pad) } end
     if kind == 'handheld' then rows[#rows + 1] = { label = L('legend.putAway'), value = putAwayKey(pad) } end
+    if kind == 'handheld' and M.sirenReady and M.sirenReady() then rows[#rows + 1] = { label = L('legend.siren'), value = pad and 'R2' or L('key.fire') } end
+    if M.menuReady and M.menuReady(kind) then
+        rows[#rows + 1] = { label = L(kind == 'handheld' and 'legend.models' or 'legend.callouts'), value = pad and mapped('cortexmegaphone_menupad', PAD_NAMES[K.menuPad] or K.menuPad) or mapped('cortexmegaphone_menu', KEY_NAMES[K.menu] or K.menu) }
+    end
     return rows
 end
 
@@ -876,10 +996,12 @@ local function registerSettings()
         { key = 'legend', type = 'select', label = L('settings.legend'), description = L('settings.legend.help'),
             options = { { value = 'equip', label = L('settings.legend.equip') }, { value = 'always', label = L('settings.legend.always') },
                 { value = 'off', label = L('settings.legend.off') } } },
+        { key = 'raise', type = 'select', label = L('settings.raise'), description = L('settings.raise.help'),
+            options = { { value = 'talk', label = L('settings.raise.talk') }, { value = 'always', label = L('settings.raise.always') } } },
         { key = 'overlay', type = 'toggle', label = L('settings.overlay'), description = L('settings.overlay.help') },
     }
     pcall(function()
-        exports['cortex-lib']:registerSettings(TAB, L('settings.tab'), 'cortex-megaphone:', rows, { legend = C.legend.mode or 'off', overlay = true })
+        exports['cortex-lib']:registerSettings(TAB, L('settings.tab'), 'cortex-megaphone:', rows, { legend = C.legend.mode or 'off', overlay = true, raise = C.raise })
     end)
     readPrefs(); legendSig = nil
     if not M.stopped then render() end
@@ -895,6 +1017,14 @@ CreateThread(function() Wait(250); registerSettings() end)
 exports('toggle', function() M.toggle() end)
 exports('putAway', function() M.putAway('external') end)
 exports('isHolding', function() return M.holding end)
+exports('getModel', function() return M.style end)
+exports('setModel', function(style)
+    if type(style) == 'string' and T.families[style] then style = T.first(style) end
+    if not T.enabled(style) then return false end
+    M.fixed = true
+    CreateThread(function() M.choose(style) end)
+    return true
+end)
 -- True while the player's voice is going out through the megaphone or PA.
 exports('isTransmitting', function() return active and talking end)
 

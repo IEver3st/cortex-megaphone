@@ -2,11 +2,11 @@
 
 [![Cortex Megaphone](https://raw.githubusercontent.com/IEver3st/gsd-tebex-media/main/heroes/megaphone.jpg)](https://gsdmods.com/scripts/cortex-megaphone?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone)
 
-**[Download Latest Release (v1.0.0)](https://github.com/IEver3st/cortex-megaphone/releases/latest)** · [Product Page](https://gsdmods.com/scripts/cortex-megaphone?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [All 36 Cortex Scripts](https://gsdmods.com/scripts?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [Docs](https://gsdmods.com/docs?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [Discord](https://discord.com/invite/gsdmods)
+**[Download Latest Release (v1.1.0)](https://github.com/IEver3st/cortex-megaphone/releases/latest)** · [Product Page](https://gsdmods.com/scripts/cortex-megaphone?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [All Cortex Scripts](https://gsdmods.com/scripts?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [Docs](https://gsdmods.com/docs?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [Discord](https://discord.com/invite/gsdmods)
 
-> **Free direct download — no Tebex checkout or Asset Escrow required.** Download the ready-to-drop `cortex-megaphone-1.0.0.zip` from [GitHub Releases](https://github.com/IEver3st/cortex-megaphone/releases/latest) and extract `cortex-megaphone` into your FiveM `resources/` folder.
+> **Free direct download — no Tebex checkout or Asset Escrow required.** Download the ready-to-drop `cortex-megaphone-1.1.0.zip` from [GitHub Releases](https://github.com/IEver3st/cortex-megaphone/releases/latest) and extract `cortex-megaphone` into your FiveM `resources/` folder.
 
-A handheld megaphone and a vehicle PA for pma-voice. There is no extra key to talk: take the megaphone out, or switch the PA on from the front seat of an emergency vehicle, and your normal push to talk goes through it. The megaphone carries your voice up to 80 m and the PA up to 160 m. The mouse wheel steps the reach down when you don't need the whole street. Listeners hear it through a band-pass filter.
+Five handheld megaphones and a vehicle PA for pma-voice. There is no extra key to talk: take the megaphone out, or switch the PA on from the front seat of an emergency vehicle, and your normal push to talk goes through it. A megaphone carries your voice 25 to 180 m depending on the model, and the PA up to 160 m. The mouse wheel steps the reach down when you don't need the whole street. Listeners hear it through a filter tuned to each model, louder in front of the horn than behind it.
 
 ## Requirements
 
@@ -33,7 +33,7 @@ Other voice systems (SaltyChat, TokoVOIP, mumble-voip) are not supported.
    ['megaphone'] = { label = 'Megaphone', weight = 1200, stack = false, close = true, consume = 0 },
    ```
 
-   Copy `assets/item/megaphone.png` into `ox_inventory/web/images/` (or your inventory's image folder) for the item icon.
+   Copy the images in `assets/item/` into `ox_inventory/web/images/` (or your inventory's image folder) for the item icons.
 
    On qbx_core and qb-core servers the item becomes usable automatically. On ox_inventory without a framework, add `server = { export = 'cortex-megaphone.useItem' }` to the item.
 
@@ -76,11 +76,32 @@ add_ace group.police cortex.megaphone.use allow
 | Talk through it | Your normal push to talk (or voice activity) while the megaphone is out or the PA is on |
 | Vehicle PA on / off | `[` in the driver or front passenger seat; controller D-pad right; or `/megaphone` |
 | Reach up / down | Mouse wheel; controller D-pad up / down (the PA: while it is on) |
+| Choose a megaphone, finish or callout | `]` while it is out; controller D-pad left |
+| Siren | Hold left mouse / right trigger while the megaphone is out |
+| Raise without talking | Hold right mouse / left trigger |
 | Put away | Backspace; controller B |
 | Play a recording | `/megaphone announce <name>` |
 | Stop a recording | `/megaphone stop` |
 
-Players can rebind every key above (PA on / off, reach up, reach down and put away, keyboard and controller) under Settings > Key Bindings > FiveM; `Config.keys` sets the defaults. The reach step is remembered per player. A controls hint (Cortex Lib, bottom right) shows the player's own keys for a few seconds after taking the megaphone out or sitting in a PA seat; `Config.legend` sets the default and how long it shows.
+Players can rebind the PA, reach, menu and put-away keys (keyboard and controller) under Settings > Key Bindings > FiveM; `Config.keys` sets the defaults. The reach step is remembered per player. A controls hint (Cortex Lib, bottom right) shows the player's own keys for a few seconds after taking the megaphone out or sitting in a PA seat; `Config.legend` sets the default and how long it shows.
+
+### Models
+
+Press `]` with a megaphone out to choose the model and its finish. The one in your hand changes as you browse, other players see the same one, and both choices are remembered.
+
+| Model | How it is held | Reach | Finishes |
+| --- | --- | --- | --- |
+| Pistol grip, PA-16 (`patrol`) | At the mouth | 15 / 40 / 80 m | Classic white, Cortex, Police, Sheriff, Fire, Paramedic, Protest |
+| Compact, PA-6 (`compact`) | At the mouth, small | 10 / 25 / 50 m | Graphite, Lifeguard, Tour guide |
+| Shoulder, PA-30 (`riot`) | Carried by the handle, corded fist mic in the other hand | 20 / 60 / 120 m | Grey, Police, Tactical, Fire |
+| Long range hailer, PA-90 (`hailer`) | Flat panel carried by the handle, corded fist mic | 30 / 90 / 180 m | Black, Coyote, Coast rescue |
+| Cheer cone, No. 1 (`cone`) | Cheer cone, no electronics: no filter and no siren | 8 / 15 / 25 m | Black, School spirit, Old brass |
+
+You carry a megaphone low and raise it when you talk. Each model has its own draw, carry, raise, talk, lower and stow animation for the male and female freemode bodies.
+
+### Siren and callouts
+
+Hold left mouse with an electronic megaphone out to sound its siren. Police and sheriff on duty (or `cortex.megaphone.callouts`) also get spoken callouts in the menu: stop, clear the area, evacuate, no loitering and pull over. They use the game's own megaphone lines. "Clear the area", "evacuate" and "no loitering" also move ambient pedestrians in front of the horn. Players, mission peds and peds in vehicles are left alone.
 
 ### Player settings
 
@@ -88,6 +109,7 @@ Under Cortex settings > Megaphone, each player chooses:
 
 - **Controls**: show the hint when taken out, always, or never.
 - **Megaphone tag**: show or hide the overlay at the top right.
+- **Raise the megaphone**: only while talking, or the whole time it is out.
 
 The overlay at the top right is one tag: `MEGAPHONE | 80 M` while you hold it, `LIVE` while you talk, with the reach step underneath.
 
@@ -99,13 +121,31 @@ While the megaphone is out or the PA is on, everything you say goes through it, 
 
 Everything is in `config.lua`:
 
-- `Config.handheld`: range and who may use the megaphone (`access = false` means anyone with the item).
+- `Config.handheld`: range and who may use the megaphone (`access = false` means anyone with the item). The access rule covers every model. The reach is used by models without their own `ranges`.
+- `Config.defaultModel`: the model and finish a player starts with, as `family:finish`, for example `riot:police`.
+- `Config.models`: one entry per model (`patrol`, `compact`, `riot`, `hailer`, `cone`). `enabled = false` removes it. Optional: `ranges`, `access` (a second rule on top of `Config.handheld.access`), `filter` (`{ low, high, mix }`, or `false` for none), `item` (its own inventory item), `beam` (degrees in front of the horn at full volume) and `back` (the volume share left behind it, 0 to 1).
+- `Config.modelMenu`: `false` removes the model picker. Players then use `Config.defaultModel`, or the model their item gives them.
+- `Config.cord`: the cable between the shoulder megaphone or hailer and its microphone.
+- `Config.directional`: louder in front of the horn than behind it. `false` plays the same in every direction. `Config.vehicle.beam` and `Config.vehicle.back` do the same for the PA.
+- `Config.raise`: `'talk'` raises the megaphone only while it is in use, `'always'` keeps it up. This is the default; each player can change it.
+- `Config.siren`: `enabled`, `access`, longest burst in seconds (`maxSeconds`) and the wait after it (`cooldown`).
+- `Config.callouts`: `enabled`, `access`, `cooldown`, the `list` in the menu, and `crowd` (`enabled`, `distance` in metres and how many pedestrians one callout can move, `limit`).
 - `Config.vehicle`: PA range, access (jobs with minimum grades, `duty`, an ACE), seats, and models. With `emergencyClass = true` every emergency-class vehicle has a PA, add-on cars included.
 - `Config.keys`: default keys for the PA switch, reach up / down and put away, keyboard and controller. There is no talk key: players talk on their own push to talk.
 - `Config.loudness`: how loud listeners hear a broadcast (`volume`), how much of the reach plays at full volume (`full`), and the level left at the edge (`edge`).
-- `Config.prop`: the megaphone in the hand. `cx_megaphone` is the Cortex megaphone streamed with this resource; `fallback` (the game's `prop_megaphone_01`, or `false`) stands in when it is missing or fails to load. Both use the same `bone`, `offset` and `rotation`.
+- `Config.prop`: the megaphone in the hand. `cx_megaphone` is the Cortex megaphone streamed with this resource; `fallback` (the game's `prop_megaphone_01`, or `false`) stands in when it is missing or fails to load. Setting any other `model` here turns the built-in models off and puts yours in the hand with this `bone`, `offset` and `rotation`.
 - `Config.items`, `Config.command`, `Config.requireItem`, `Config.filter` and the animation.
 - `Config.adminAce` and `Config.audit`: staff commands and the audit log (see Staff).
+
+### An item per model
+
+By default the `megaphone` item opens whichever model the player last chose. To sell or issue models separately, give each its own item:
+
+```lua
+Config.models.riot.item = 'megaphone_riot'
+```
+
+Using that item takes out the shoulder megaphone, and the picker offers it only to players who carry the item. Icons for all five are in `assets/item/`.
 
 ### Language
 
@@ -135,7 +175,7 @@ Everyone in range in the same routing bucket hears the clip, and players who wal
 
 ## Notes
 
-- FiveM would play a broadcast no further than each listener's own pma-voice range, faded like ordinary speech. While a megaphone is out or a PA is on, each listener sets that player's volume from the distance between them (`Config.loudness`), so the broadcast plays without direction, like pma-voice's radio. Players muted by pma-voice stay muted, and radio and call volumes are left to pma-voice.
+- FiveM would play a broadcast no further than each listener's own pma-voice range, faded like ordinary speech. While a megaphone is out or a PA is on, each listener sets that player's volume from the distance between them (`Config.loudness`), so the broadcast plays without left and right, like pma-voice's radio. Which way the speaker faces still sets how loud it is. Players muted by pma-voice stay muted, and radio and call volumes are left to pma-voice.
 - If you run another script that sets a custom pma-voice range, the megaphone waits until that range is cleared rather than overwriting it. If one takes over while the megaphone is out, the megaphone lets go within a tenth of a second, keeps out of the way until that range is cleared, then picks up again.
 - The megaphone and PA don't carry your voice during a pma-voice phone call ("Hang up the phone first." when you take it out during one). A call that starts while it is out puts your voice back to normal until the call ends. Recordings still play, since they don't go through voice chat. pma-voice keeps a caller's voice filter when it is cleared mid-call, so without this the other end of the call would keep hearing the megaphone sound.
 - The server can't read a vehicle's class, so with `emergencyClass = true` the emergency class is the client's claim for players with job or ACE access. Default standalone access requires a listed model even if the client claims an emergency class. To require listed models for everyone, set `emergencyClass = false` and list your add-on models in `Config.vehicle.models`.
@@ -174,6 +214,9 @@ Client:
 exports['cortex-megaphone']:toggle()          -- take out or put away
 exports['cortex-megaphone']:putAway()          -- put away if out; does nothing otherwise
 exports['cortex-megaphone']:isHolding()        -- true while the megaphone is in hand
+exports['cortex-megaphone']:getModel()         -- the chosen model and finish, for example 'riot:police'
+exports['cortex-megaphone']:setModel(style)    -- choose a model and finish; returns false if it is not available
+exports['cortex-megaphone']:callout(id)        -- play a callout, for example 'disperse'
 exports['cortex-megaphone']:isTransmitting()   -- true while your voice is going out through the megaphone or a PA
 ```
 
@@ -196,7 +239,7 @@ exports['cortex-megaphone']:useItem(event, item, inventory)
 
 ## License
 
-Commercial license, see `LICENSE`. Independent implementation; see `PROVENANCE.md` for the runtime assets and APIs it uses.
+Free Use License, see `LICENSE`. Independent implementation; see `PROVENANCE.md` for the runtime assets and APIs it uses.
 
 ## More from Cortex
 

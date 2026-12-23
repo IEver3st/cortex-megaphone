@@ -1,36 +1,32 @@
 -- Other players' megaphones: a local prop on their hand while their server
 -- state says they hold one. The animation replicates on its own; no networked
 -- entities are created.
-local C = Config
+local C, T, R = Config, MegaphoneModels, MegaphoneRig
 local replicas = {}
 local MAX = 16
+local closing = false
 
 local function remove(id)
     local replica = replicas[id]
     replicas[id] = nil
-    if replica and replica.prop and DoesEntityExist(replica.prop) then
-        DetachEntity(replica.prop, false, true)
-        DeleteEntity(replica.prop)
-    end
+    if replica then R.remove(replica) end
 end
 
-local function spawn(id, ped)
-    local model = Megaphone.loadProp(3000) -- ours, or the fallback
+local function spawn(id, ped, style)
+    local model = R.load(style, 3000)
     if not model then return end
-    if not DoesEntityExist(ped) then SetModelAsNoLongerNeeded(model); return end
-    local at = GetEntityCoords(ped)
-    local prop = CreateObject(model, at.x, at.y, at.z + 0.2, false, false, false)
-    SetModelAsNoLongerNeeded(model)
-    SetEntityCollision(prop, false, false)
-    local o, r = C.prop.offset, C.prop.rotation
-    AttachEntityToEntity(prop, ped, GetPedBoneIndex(ped, C.prop.bone), o.x + 0.0, o.y + 0.0, o.z + 0.0,
-        r.x + 0.0, r.y + 0.0, r.z + 0.0, true, true, false, false, 1, true)
-    replicas[id] = { ped = ped, prop = prop }
+    if closing or not DoesEntityExist(ped) then R.free(model); return end
+    local rig = R.attach(ped, model)
+    R.free(model)
+    if not rig then return end
+    rig.wanted = style
+    replicas[id] = rig
+    R.seat(ped, rig)
 end
 
 CreateThread(function()
     if not C.othersSeeProp then return end
-    while true do
+    while not closing do
         local me, seen, count = PlayerId(), {}, 0
         local origin = GetEntityCoords(PlayerPedId())
         for _, player in ipairs(GetActivePlayers()) do
@@ -39,10 +35,11 @@ CreateThread(function()
                 if Player(id).state.cxMegaphone == true and ped ~= 0 and DoesEntityExist(ped)
                     and #(GetEntityCoords(ped) - origin) <= C.remoteDistance then
                     seen[id], count = true, count + 1
-                    local replica = replicas[id]
-                    if not replica or replica.ped ~= ped or not DoesEntityExist(replica.prop) then
+                    local replica, style = replicas[id], Player(id).state.cxMegaphoneStyle
+                    if not T.parse(style) then style = C.defaultModel end
+                    if not replica or replica.wanted ~= style or not R.held(replica, ped) then
                         remove(id)
-                        spawn(id, ped)
+                        spawn(id, ped, style)
                     end
                 end
             end
@@ -52,7 +49,13 @@ CreateThread(function()
     end
 end)
 
-AddEventHandler('onClientResourceStop', function(name)
-    if name ~= GetCurrentResourceName() then return end
+local function shut()
+    closing = true
     for id in pairs(replicas) do remove(id) end
+end
+
+RegisterNetEvent('cortex-megaphone:closing', shut)
+
+AddEventHandler('onClientResourceStop', function(name)
+    if name == GetCurrentResourceName() then shut() end
 end)

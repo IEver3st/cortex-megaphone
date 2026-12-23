@@ -29,6 +29,8 @@ Config.keys = {
     reachDown = 'IOM_WHEEL_DOWN',  -- one reach step closer
     reachUpPad = 'LUP_INDEX',      -- controller D-pad up
     reachDownPad = 'LDOWN_INDEX',  -- controller D-pad down
+    menu = 'RBRACKET',
+    menuPad = 'LLEFT_INDEX',
 }
 Config.debug = false -- enable F8 megaphone voice traces and /cortexmegaphonediag
 
@@ -57,6 +59,35 @@ Config.vehicle = {
     emergencyClass = true,
     models = { 'police', 'police2', 'police3', 'police4', 'policeb', 'policet', 'sheriff', 'sheriff2', 'fbi', 'fbi2', 'ambulance', 'firetruk' },
     seats = { [-1] = true, [0] = true }, -- driver and front passenger
+    beam = 80.0,
+    back = 0.5,
+}
+
+Config.defaultModel = 'patrol:classic'
+Config.models = {
+    patrol = { enabled = true },
+    compact = { enabled = true, ranges = { 10.0, 25.0, 50.0 } },
+    riot = { enabled = true, ranges = { 20.0, 60.0, 120.0 } },
+    hailer = {
+        enabled = true,
+        ranges = { 30.0, 90.0, 180.0 },
+        access = { ace = 'cortex.megaphone.hailer', jobs = { police = 0, sheriff = 0, fire = 0 }, duty = true },
+    },
+    cone = { enabled = true, ranges = { 8.0, 15.0, 25.0 } },
+}
+Config.modelMenu = true
+Config.cord = true
+Config.directional = true
+Config.raise = 'talk'
+
+Config.siren = { enabled = true, access = false, maxSeconds = 6, cooldown = 2 }
+
+Config.callouts = {
+    enabled = true,
+    access = { ace = 'cortex.megaphone.callouts', jobs = { police = 0, sheriff = 0 }, duty = true },
+    cooldown = 4,
+    list = { 'stop', 'disperse', 'evacuate', 'loiter', 'pullover', 'warning', 'chase' },
+    crowd = { enabled = true, distance = 35.0, limit = 24 },
 }
 
 -- Controls legend (Cortex Lib, bottom right): 'equip' shows it for `seconds`

@@ -5,7 +5,7 @@
 -- Access rules that don't parse fail closed to an ACE rather than open to everyone.
 MegaphoneValidate = {}
 local V = MegaphoneValidate
-local D = DeviceDomain
+local D, T = DeviceDomain, MegaphoneModels
 
 local function show(value)
     if type(value) == 'string' then return ('%q'):format(value:sub(1, 40)) end
@@ -16,6 +16,7 @@ end
 local DEFAULT_KEYS = {
     pa = 'LBRACKET', paPad = 'LRIGHT_INDEX', putAway = 'BACK', putAwayPad = 'RRIGHT_INDEX',
     reachUp = 'IOM_WHEEL_UP', reachDown = 'IOM_WHEEL_DOWN', reachUpPad = 'LUP_INDEX', reachDownPad = 'LDOWN_INDEX',
+    menu = 'RBRACKET', menuPad = 'LLEFT_INDEX',
 }
 V.DEFAULT_KEYS = DEFAULT_KEYS
 
@@ -100,7 +101,136 @@ function V.run(config, quiet)
             section.access = fallback.access
         end
     end
+    for _, key in ipairs({ 'modelMenu', 'cord', 'directional' }) do
+        if not bool(config[key]) then
+            if config[key] ~= nil then problem(key, 'true or false', config[key], 'using true') end
+            config[key] = true
+        end
+    end
+    if config.raise ~= 'talk' and config.raise ~= 'always' then
+        if config.raise ~= nil then problem('raise', '"talk" or "always"', config.raise, 'using talk') end
+        config.raise = 'talk'
+    end
+    local configured = type(config.models) == 'table'
+    if not configured then
+        if config.models ~= nil then problem('models', 'a table', config.models, 'using the shipped models') end
+        config.models = {}
+    end
+    for family in pairs(config.models) do
+        if not T.families[family] then problem('models.' .. tostring(family), 'patrol, compact, riot, hailer or cone', family, 'ignored'); config.models[family] = nil end
+    end
+    local usable, cap = false, not configured and D.furthest(config.handheld.ranges) or nil
+    local function shippedRanges(list)
+        if not list or not cap then return D.copy(list) end
+        local result = {}
+        for _, value in ipairs(list) do if value < cap then result[#result + 1] = value end end
+        if #result < #list then result[#result + 1] = cap end
+        return result
+    end
+    for _, family in ipairs(T.order) do
+        local shipped, path = T.families[family], 'models.' .. family
+        local entry = config.models[family]
+        if type(entry) ~= 'table' then
+            if entry ~= nil and entry ~= false then problem(path, 'a table or false', entry, 'using the shipped settings') end
+            entry = { enabled = entry ~= false }
+            config.models[family] = entry
+        end
+        if not bool(entry.enabled) then
+            if entry.enabled ~= nil then problem(path .. '.enabled', 'true or false', entry.enabled, 'using true') end
+            entry.enabled = true
+        end
+        if entry.ranges == nil then entry.ranges = shippedRanges(shipped.ranges)
+        elseif not D.ranges(entry.ranges) then
+            problem(path .. '.ranges', ('ascending metres up to %d'):format(D.MAX_REACH), entry.ranges, 'using the shipped reach')
+            entry.ranges = D.copy(shipped.ranges)
+        end
+        if entry.access == nil then entry.access = D.copy(shipped.access)
+        elseif not rule(entry.access) then
+            problem(path .. '.access', 'false or { ace, jobs, duty }', entry.access, 'only ACE cortex.megaphone.' .. family .. ' allowed until fixed')
+            entry.access = { ace = 'cortex.megaphone.' .. family }
+        end
+        if entry.item ~= nil and not name(entry.item) then problem(path .. '.item', 'an item name', entry.item, 'using Config.items'); entry.item = nil end
+        if entry.beam ~= nil and not number(entry.beam, 10, 300) then problem(path .. '.beam', 'degrees 10 to 300', entry.beam, 'using the shipped beam'); entry.beam = nil end
+        if entry.back ~= nil and not number(entry.back, 0.1, 1) then problem(path .. '.back', '0.1 to 1', entry.back, 'using the shipped value'); entry.back = nil end
+        local filter = entry.filter
+        if filter == nil then entry.filter = D.copy(shipped.filter)
+        elseif filter ~= false and (type(filter) ~= 'table' or not D.finite(filter.low) or not D.finite(filter.high) or filter.low <= 0
+            or filter.high <= filter.low or not number(filter.mix, 0, 1)) then
+            problem(path .. '.filter', 'false or { low > 0, high > low, mix 0 to 1 }', filter, 'using the shipped filter')
+            entry.filter = D.copy(shipped.filter)
+        end
+        usable = usable or entry.enabled
+    end
+    if not usable then problem('models', 'at least one enabled model', config.models, 'patrol switched on'); config.models.patrol.enabled = true end
+    local chosen = T.parse(config.defaultModel)
+    if not chosen or not config.models[chosen].enabled then
+        local first = 'patrol:classic'
+        for _, family in ipairs(T.order) do if config.models[family].enabled then first = T.first(family); break end end
+        if config.defaultModel ~= nil then problem('defaultModel', 'an enabled model such as "patrol:classic"', config.defaultModel, 'using ' .. first) end
+        config.defaultModel = first
+    end
+
+    local siren = config.siren
+    if siren == nil or siren == false then siren = { enabled = siren == nil }; config.siren = siren end
+    if type(siren) ~= 'table' or (siren.enabled ~= nil and not bool(siren.enabled)) or (siren.maxSeconds ~= nil and not number(siren.maxSeconds, 1, 30))
+        or (siren.cooldown ~= nil and not number(siren.cooldown, 0, 60)) then
+        problem('siren', '{ enabled, access, maxSeconds = 1 to 30, cooldown = 0 to 60 }', siren, 'using the shipped siren')
+        siren = { access = type(siren) == 'table' and siren.access or nil }
+        config.siren = siren
+    end
+    if siren.enabled == nil then siren.enabled = true end
+    siren.maxSeconds, siren.cooldown = siren.maxSeconds or 6, siren.cooldown or 2
+    if siren.access == nil then siren.access = false
+    elseif not rule(siren.access) then
+        problem('siren.access', 'false or { ace, jobs, duty }', siren.access, 'only ACE cortex.megaphone.siren allowed until fixed')
+        siren.access = { ace = 'cortex.megaphone.siren' }
+    end
+
+    local callouts = config.callouts
+    if callouts == false then callouts = { enabled = false } end
+    if type(callouts) ~= 'table' then
+        if callouts ~= nil then problem('callouts', 'a table or false', callouts, 'using the shipped callouts') end
+        callouts = {}
+    end
+    config.callouts = callouts
+    if not bool(callouts.enabled) then
+        if callouts.enabled ~= nil then problem('callouts.enabled', 'true or false', callouts.enabled, 'using true') end
+        callouts.enabled = true
+    end
+    if callouts.access == nil then callouts.access = { ace = 'cortex.megaphone.callouts', jobs = { police = 0, sheriff = 0 }, duty = true }
+    elseif not rule(callouts.access) then
+        problem('callouts.access', 'false or { ace, jobs, duty }', callouts.access, 'only ACE cortex.megaphone.callouts allowed until fixed')
+        callouts.access = { ace = 'cortex.megaphone.callouts' }
+    end
+    if not number(callouts.cooldown, 1, 120) then
+        if callouts.cooldown ~= nil then problem('callouts.cooldown', 'seconds 1 to 120', callouts.cooldown, 'using 4') end
+        callouts.cooldown = 4
+    end
+    if type(callouts.list) ~= 'table' then
+        if callouts.list ~= nil then problem('callouts.list', 'a list of callout names', callouts.list, 'using every callout') end
+        callouts.list = D.copy(T.calloutOrder)
+    end
+    local known = {}
+    for _, id in ipairs(callouts.list) do
+        if T.callouts[id] then known[#known + 1] = id
+        else problem('callouts.list', 'names from ' .. table.concat(T.calloutOrder, ', '), id, 'ignored') end
+    end
+    callouts.list = known
+    local crowd = callouts.crowd
+    if crowd == false then crowd = { enabled = false } end
+    if crowd ~= nil and (type(crowd) ~= 'table' or (crowd.enabled ~= nil and not bool(crowd.enabled)) or (crowd.distance ~= nil and not number(crowd.distance, 5, 100))
+        or (crowd.limit ~= nil and not D.integer(crowd.limit, 1, 64))) then
+        problem('callouts.crowd', '{ enabled, distance = 5 to 100, limit = 1 to 64 }', crowd, 'using 35 m and 24 people')
+        crowd = nil
+    end
+    crowd = crowd or {}
+    if crowd.enabled == nil then crowd.enabled = true end
+    crowd.distance, crowd.limit = crowd.distance or 35.0, crowd.limit or 24
+    callouts.crowd = crowd
+
     local vehicle = config.vehicle
+    if vehicle.beam ~= nil and not number(vehicle.beam, 10, 300) then problem('vehicle.beam', 'degrees 10 to 300', vehicle.beam, 'using 80'); vehicle.beam = nil end
+    if vehicle.back ~= nil and not number(vehicle.back, 0.1, 1) then problem('vehicle.back', '0.1 to 1', vehicle.back, 'using 0.5'); vehicle.back = nil end
     if not bool(vehicle.enabled) then
         if vehicle.enabled ~= nil then problem('vehicle.enabled', 'true or false', vehicle.enabled, 'using true') end
         vehicle.enabled = true

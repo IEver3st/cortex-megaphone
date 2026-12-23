@@ -4,7 +4,7 @@
 -- little further. While someone broadcasts, this sets their volume here from
 -- the distance between you (Config.loudness), which bypasses both. pma-voice
 -- keeps the volume it sets for a radio or call talker and for a muted player.
-local C, D = Config, DeviceDomain
+local C, D, T = Config, DeviceDomain, MegaphoneModels
 local RESOURCE = GetCurrentResourceName()
 local TICK = 100
 local me = GetPlayerServerId(PlayerId())
@@ -46,6 +46,14 @@ local function level(distance, range)
     return L.volume * L.edge ^ ((distance - full) / (range - full))
 end
 
+local function heard(id, ped, origin)
+    local at = GetEntityCoords(ped)
+    local distance = D.distance(at, origin)
+    if C.directional == false then return distance end
+    local source = IsPedInAnyVehicle(ped, false) and 'vehicle' or T.parse(Player(id).state.cxMegaphoneStyle) or 'patrol'
+    return distance / T.carry(distance, GetEntityForwardVector(ped), at, origin, source)
+end
+
 local function release(id)
     set[id] = nil
     MumbleSetVolumeOverrideByServerId(id, -1.0)
@@ -66,7 +74,7 @@ local function apply()
         elseif not claimed(id) then
             local player, volume = GetPlayerFromServerId(id), 0.0
             local ped = player ~= -1 and GetPlayerPed(player) or 0
-            if ped ~= 0 then volume = level(D.distance(GetEntityCoords(ped), origin), reach(id, entry.cap)) end
+            if ped ~= 0 then volume = level(heard(id, ped, origin), reach(id, entry.cap)) end
             -- Written every tick: another script resetting it mid-broadcast
             -- (a pma-voice unmute, cortex-radio) is put right within a tick.
             MumbleSetVolumeOverrideByServerId(id, volume)

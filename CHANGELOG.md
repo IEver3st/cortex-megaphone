@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0 (2026-12-23)
+
+### Added
+- Five megaphones instead of one: pistol grip, compact, shoulder, long range hailer and cheer cone, in 20 finishes. Each has its own model, reach and voice filter. The Cortex model from 1.0 is now the pistol grip's Cortex finish.
+- A picker for model and finish (`]`, controller D-pad left) that previews in your hand. Your choice is remembered and other players see it.
+- Animations for every model on both freemode bodies: draw, carry, raise, talk, lower and stow. The shoulder megaphone and the hailer put a corded fist mic in the other hand.
+- Hold left mouse for the siren.
+- Spoken police callouts from the picker. Three of them clear ambient pedestrians in front of the horn.
+- Directional sound: louder in front of the horn than behind it, for megaphones and the vehicle PA. `Config.directional = false` turns it off.
+- `Config.models` sets reach, access, filter, sound direction and an optional item per model. New exports `getModel`, `setModel` and `callout`.
+
+### Changed
+- The megaphone stays at your side until you talk. Set `Config.raise = 'always'`, or the player setting, to hold it up the whole time.
+- Players start with the classic white finish. Set `Config.defaultModel = 'patrol:cortex'` to keep the 1.0 look.
+- Clarified when the control hints appear and what the voice and range indicators show for a handheld megaphone or vehicle PA.
+
+Existing `config.lua` files keep working: missing keys use the defaults above. `Config.handheld.access` covers all five models, and without a `Config.models` section no model reaches past your furthest `Config.handheld.ranges` step. The siren is on for everyone who can use a megaphone; `Config.siren = false` turns it off.
+
+### Fixed
+- Restarting the resource while someone holds a megaphone no longer risks a game crash: every client puts it away before the models unload.
+
 ## 1.0.0
 
 First release.
