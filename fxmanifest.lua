@@ -6,7 +6,7 @@ use_experimental_fxv2_oal 'yes'
 name 'cortex-megaphone'
 author 'GSDMODS/CORTEX'
 description 'Handheld megaphone and vehicle PA for pma-voice'
-version '1.1.0'
+version '1.2.0'
 
 dependencies { 'cortex-lib', '/onesync', 'pma-voice' }
 

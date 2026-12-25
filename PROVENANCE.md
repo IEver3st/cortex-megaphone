@@ -8,7 +8,7 @@ All Lua, TypeScript and Svelte in this resource was written for it. No escrowed 
 | `cx_megaphone@m_*`, `cx_megaphone@f_*` (`stream/megaphone/`) | Draw, carry, raise, talk, lower and stow for each model on both freemode bodies | Original clips, authored by `props/megaphone/anim/clips.mjs` with the Cortex hand kit and attached to bones 57005 (right hand) and 18905 (left hand) with the fits in `client/clips.lua` |
 | `PlayPedAmbientSpeechWithVoiceNative` with the `*_MEGAPHONE` lines | Police callouts | The game's own speech, played from the player's installed game; no audio ships |
 | `VEHICLES_HORNS_SIREN_1`, `VEHICLES_HORNS_SIREN_2`, `VEHICLES_HORNS_POLICE_WARNING`, `SIRENS_AIRHORN` | Megaphone siren | The game's own sounds |
-| `AddRope` type 4 | Cable to the fist mic | Game physics rope |
+| `cx_megaphone_cable`, `cx_megaphone_cable_end` (`stream/megaphone/`) | Cable to the fist mic | Original model, written from code by `props/cable/cable.py` and textured from the fist mic |
 | `prop_megaphone_01` on bone 28422 | Fallback when `cx_megaphone` is missing or won't load | Offsets `0, 0, 0` / rotation `0, 0, 80`, the values community emote menus use with this prop and animation; not yet checked in game for this resource |
 | `amb@world_human_mobile_film_shocking@female@base` / `base`, flag 49 | Fallback pose when our clips are missing, or when `Config.prop.model` or `Config.anim` is customised | Stock animation. The nicer `molly@megaphone` clips on this server come from a community emote pack and are not shipped |
 | pma-voice `overrideProximityRange`, `clearProximityOverride`, `registerCustomSubmix`, player `submix` state bag | Range and filter | Upstream pma-voice API |

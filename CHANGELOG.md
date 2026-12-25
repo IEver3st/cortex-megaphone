@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0 (2026-12-24)
+
+### Fixed
+- Fixed an issue in 1.1.0 that could cause all game audio to cut in and out or turn into a constant buzz, even when nobody was using a megaphone.
+- The megaphone now uses one audio mixer slot instead of four. Each model keeps its own voice filter. If two different models are used at the same time, both use the filter of the one that started last.
+- Restarting the resource no longer sets up the same voice filter twice.
+
+### Changed
+- Replaced the rope on the shoulder megaphone and long range hailer with a thin rubber cable that plugs into the megaphone's socket and the bottom of the fist mic.
+- The cable now moves with the player instead of trailing behind.
+
+Replace the `cortex-megaphone` folder, keep your 1.1.0 `config.lua`, restart the server and have all players fully close and reopen FiveM.
+
 ## 1.1.0 (2026-12-23)
 
 ### Added

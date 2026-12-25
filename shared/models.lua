@@ -17,14 +17,18 @@ T.families = {
     riot = {
         grip = 'carry', code = 'PA-30', beam = 60.0, back = 0.5, siren = 'VEHICLES_HORNS_POLICE_WARNING', level = 'riot',
         ranges = { 20.0, 60.0, 120.0 }, filter = { low = 300.0, high = 4000.0, mix = 0.10 },
-        socket = { x = -0.2145, y = 0.0, z = -0.127 }, mic = true,
+        socket = { x = -0.2060, y = 0.0, z = -0.127, out = -1.0,
+            low = { turn = { -0.17, 0.81, -0.49 }, reach = 0.27, bend = { 0.1, 0.37, -0.32 } },
+            high = { turn = { -0.35, 0.93, 0.49 }, reach = 0.12, bend = { -0.06, 0.31, -0.05 } } }, mic = true,
         finishes = { 'grey', 'police', 'tactical', 'fire' },
     },
     hailer = {
         grip = 'carry', code = 'PA-90', beam = 40.0, back = 0.3, siren = 'SIRENS_AIRHORN', level = 'hailer',
         ranges = { 30.0, 90.0, 180.0 }, filter = { low = 240.0, high = 5200.0, mix = 0.06 },
         access = { ace = 'cortex.megaphone.hailer', jobs = { police = 0, sheriff = 0, fire = 0 }, duty = true },
-        socket = { x = 0.078, y = 0.045, z = -0.076 }, mic = true,
+        socket = { x = 0.0700, y = 0.052, z = -0.068, out = 1.0,
+            low = { turn = { -0.35, 0.01, -0.66 }, reach = 0.32, bend = { -0.3, 0.3, -0.32 } },
+            high = { turn = { -0.73, -0.03, 0.43 }, reach = 0.3, bend = { -0.3, 0.13, 0.03 } } }, mic = true,
         finishes = { 'black', 'coyote', 'coast' },
     },
     cone = {

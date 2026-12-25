@@ -816,17 +816,26 @@ RegisterNetEvent('cortex-megaphone:interrupt', function(id)
     retryAt = GetGameTimer() + 1000
 end)
 
-local extraFilters = {}
-local function makeFilter(name, values)
-    local id = CreateAudioSubmix(name)
+local tunings, tuned = {}, nil
+local function tune(name)
+    local values = tunings[name]
+    if not filterId or not values or tuned == name then return end
+    tuned = name
+    SetAudioSubmixEffectParamFloat(filterId, 0, GetHashKey('freq_low'), values.low + 0.0)
+    SetAudioSubmixEffectParamFloat(filterId, 0, GetHashKey('freq_hi'), values.high + 0.0)
+    SetAudioSubmixEffectParamFloat(filterId, 0, GetHashKey('rm_mix'), values.mix + 0.0)
+end
+
+local function createFilter()
+    local id = CreateAudioSubmix('CortexMegaphone')
     if not id or id < 0 then return nil end
-    SetAudioSubmixEffectRadioFx(id, 0)
-    SetAudioSubmixEffectParamInt(id, 0, GetHashKey('default'), 1)
-    SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('freq_low'), values.low + 0.0)
-    SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('freq_hi'), values.high + 0.0)
-    SetAudioSubmixEffectParamFloat(id, 0, GetHashKey('rm_mix'), values.mix + 0.0)
-    SetAudioSubmixOutputVolumes(id, 0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0)
-    AddAudioSubmixOutput(id, 0)
+    if LocalPlayer.state.cxMegaphoneFilter ~= id then
+        SetAudioSubmixEffectRadioFx(id, 0)
+        SetAudioSubmixEffectParamInt(id, 0, GetHashKey('default'), 1)
+        SetAudioSubmixOutputVolumes(id, 0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0)
+        AddAudioSubmixOutput(id, 0)
+        LocalPlayer.state:set('cxMegaphoneFilter', id, false)
+    end
     return id
 end
 
@@ -836,19 +845,18 @@ local function registerFilter()
     if state ~= 'started' and state ~= 'starting' then return end
     if GetConvar('voice_useNativeAudio', 'false') ~= 'true' or GetConvarInt('voice_enableSubmix', 1) ~= 1 then filterId = nil; return end
     if not filterId then
-        local id = makeFilter('CortexMegaphone', C.filter)
-        if not id then return end
-        filterId = id
+        filterId = createFilter()
+        if not filterId then return end
     end
+    tunings[FILTER] = C.filter
     for _, name in ipairs(T.order) do
         local values, key = T.setting(name).filter, T.filterName(name)
         if type(values) == 'table' and T.setting(name).enabled ~= false then
-            extraFilters[key] = extraFilters[key] or makeFilter('CortexMegaphone' .. name, values)
-            if extraFilters[key] then
-                pcall(function() exports['pma-voice']:registerCustomSubmix(function() return { key, extraFilters[key] } end) end)
-            end
+            tunings[key] = values
+            pcall(function() exports['pma-voice']:registerCustomSubmix(function() return { key, filterId } end) end)
         end
     end
+    if not tuned then tune(FILTER) end
     local ok, err = pcall(function() exports['pma-voice']:registerCustomSubmix(function() return { FILTER, filterId } end) end)
     filterReady = ok
     if ok then filterNotice = nil; return end
@@ -876,9 +884,13 @@ AddStateBagChangeHandler('submix', '', function(bag, _, value)
     local id = tonumber((bag:gsub('^player:', '')), 10)
     if not id or id == me then return end
     changes[id] = (changes[id] or 0) + 1
-    if value == FILTER or extraFilters[value] then filtered[id] = true; return end
+    if tunings[value] then filtered[id] = value; tune(value); return end
     if not filtered[id] then return end
     filtered[id] = nil
+    for other, name in pairs(filtered) do
+        if Player(other).state.submix == name then tune(name); break end
+        filtered[other] = nil
+    end
     if value ~= nil or not sharedCall(id) then return end
     local change = changes[id]
     SetTimeout(0, function()
