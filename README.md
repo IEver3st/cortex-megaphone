@@ -2,9 +2,9 @@
 
 [![Cortex Megaphone](https://raw.githubusercontent.com/IEver3st/gsd-tebex-media/main/heroes/megaphone.jpg)](https://gsdmods.com/scripts/cortex-megaphone?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone)
 
-**[Download Latest Release (v1.2.0)](https://github.com/IEver3st/cortex-megaphone/releases/latest)** · [Product Page](https://gsdmods.com/scripts/cortex-megaphone?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [All Cortex Scripts](https://gsdmods.com/scripts?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [Docs](https://gsdmods.com/docs?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [Discord](https://discord.com/invite/gsdmods)
+**[Download Latest Release (v1.3.0)](https://github.com/IEver3st/cortex-megaphone/releases/latest)** · [Product Page](https://gsdmods.com/scripts/cortex-megaphone?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [All Cortex Scripts](https://gsdmods.com/scripts?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [Docs](https://gsdmods.com/docs?utm_source=github&utm_medium=readme&utm_campaign=cortex-megaphone) · [Discord](https://discord.com/invite/gsdmods)
 
-> **Free direct download — no Tebex checkout or Asset Escrow required.** Download the ready-to-drop `cortex-megaphone-1.2.0.zip` from [GitHub Releases](https://github.com/IEver3st/cortex-megaphone/releases/latest) and extract `cortex-megaphone` into your FiveM `resources/` folder.
+> **Free direct download — no Tebex checkout or Asset Escrow required.** Download the ready-to-drop `cortex-megaphone-1.3.0.zip` from [GitHub Releases](https://github.com/IEver3st/cortex-megaphone/releases/latest) and extract `cortex-megaphone` into your FiveM `resources/` folder.
 
 Five handheld megaphones and a vehicle PA for pma-voice. There is no extra key to talk: take the megaphone out, or switch the PA on from the front seat of an emergency vehicle, and your normal push to talk goes through it. A megaphone carries your voice 25 to 180 m depending on the model, and the PA up to 160 m. The mouse wheel steps the reach down when you don't need the whole street. Listeners hear it through a filter tuned to each model, louder in front of the horn than behind it.
 
@@ -27,15 +27,15 @@ Other voice systems (SaltyChat, TokoVOIP, mumble-voip) are not supported.
    ensure cortex-megaphone
    ```
 
-2. For inventory item use, add a `megaphone` item to your inventory, not stackable. The default `Config.requireItem` expression requires the item when Qbox or QBCore is detected, including through `/megaphone`. You can replace it with `true` or `false` to override. For ox_inventory without Qbox or QBCore, set `Config.requireItem = true` to require the item. With ox_inventory (`data/items.lua`):
-
-   ```lua
-   ['megaphone'] = { label = 'Megaphone', weight = 1200, stack = false, close = true, consume = 0 },
-   ```
+2. For inventory item use, add the `megaphone` item from `install/`. Copy only the entry inside `return { }` into your file and never overwrite it:
+   - **ox_inventory:** `install/ox_inventory_items.lua` into `ox_inventory/data/items.lua`
+   - **QBCore's own inventory:** `install/qb_items.lua` into `qb-core/shared/items.lua`
 
    Copy the images in `assets/item/` into `ox_inventory/web/images/` (or your inventory's image folder) for the item icons.
 
-   On qbx_core and qb-core servers the item becomes usable automatically. On ox_inventory without a framework, add `server = { export = 'cortex-megaphone.useItem' }` to the item.
+   The default `Config.requireItem` expression requires the item when Qbox or QBCore is detected, including through `/megaphone`. Replace it with `true` or `false` to override (for ox_inventory without Qbox or QBCore, set `Config.requireItem = true`).
+
+   **Existing servers:** Replace only the `megaphone` entry in `ox_inventory/data/items.lua` with the one from `install/ox_inventory_items.lua` (never overwrite the whole file) and restart. It adds `allowArmed = true` so the item works with a gun out, and fixes the old `consume = 0` entry that did nothing on Qbox. Skip this if you only use the command or key.
 
 3. For the filter, pma-voice needs native audio. In your voice config:
 
@@ -51,7 +51,7 @@ Other voice systems (SaltyChat, TokoVOIP, mumble-voip) are not supported.
    add_ace group.admin cortex.megaphone.pa allow
    ```
 
-Restart the whole server after changing items or `setr` convars.
+Restart the whole server after changing items or `setr` convars, then test with `/giveitem <server ID> megaphone 1`.
 
 ### Without an inventory
 
@@ -230,7 +230,7 @@ Server:
 
 ```lua
 -- ox_inventory item without a framework (see Install):
--- ['megaphone'] = { label = 'Megaphone', weight = 1200, stack = false, consume = 0,
+-- ['megaphone'] = { label = 'Megaphone', weight = 1200, stack = false, consume = 0, allowArmed = true,
 --     server = { export = 'cortex-megaphone.useItem' } },
 exports['cortex-megaphone']:useItem(event, item, inventory)
 ```

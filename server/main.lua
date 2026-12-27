@@ -255,7 +255,7 @@ function S.context(src, data, lease)
 end
 
 local function callback(name, fn)
-    lib.callback.register(RESOURCE .. ':' .. name, function(src, data)
+    local function run(src, data)
         local now, key = GetGameTimer(), src .. ':' .. name
         local last = rates[key]
         if last and D.elapsed(now, last) < (RATES[name] or 300) then return fail('RATE_LIMITED') end
@@ -273,7 +273,9 @@ local function callback(name, fn)
             }
         end
         return result
-    end)
+    end
+    lib.callback.register(RESOURCE .. ':' .. name, run)
+    return run
 end
 S.callback, S.ok, S.fail = callback, ok, fail
 
@@ -352,12 +354,25 @@ local function valid(src, lease)
     return S.context(src, nil, lease) ~= nil
 end
 
-callback('heartbeat', function(src, data)
+local renew = callback('heartbeat', function(src, data)
     local lease = leases[src]
     if not lease or data.id ~= lease.id then return fail('ENDED') end
-    if not valid(src, lease) then S.finish(src, 'ended', true); return fail('ENDED') end
-    lease.renewed = GetGameTimer()
+    local now = GetGameTimer()
+    if D.elapsed(now, lease.renewed) > LEASE_MS or not valid(src, lease) then S.finish(src, 'ended', true); return fail('ENDED') end
+    lease.renewed = now
     return ok()
+end)
+
+RegisterNetEvent('cortex-megaphone:renew', function(id)
+    local src = source
+    local lease = leases[src]
+    if not lease or lease.id ~= id then return end
+    local result = renew(src, { id = id })
+    if result.ok then
+        TriggerClientEvent('cortex-megaphone:renewed', src, id)
+    elseif result.error.code ~= 'RATE_LIMITED' then
+        TriggerClientEvent('cortex-megaphone:interrupt', src, id)
+    end
 end)
 
 callback('finish', function(src, data)
@@ -453,6 +468,18 @@ AddEventHandler('onResourceStart', function(name)
     if name == 'qbx_core' or name == 'qb-core' then
         qb, bound = nil, {}
         register()
+    end
+    if name ~= RESOURCE and name ~= 'ox_inventory' and name ~= 'qb-inventory' then return end
+    if not C.requireItem then return end
+    local inventory = lib.framework.inventory()
+    local file = inventory == 'ox' and 'install/ox_inventory_items.lua' or inventory == 'qb' and 'install/qb_items.lua'
+    if not file then return end
+    local missing = {}
+    for _, item in ipairs(T.allItems()) do
+        if not lib.framework.items.definition(item) then missing[#missing + 1] = item end
+    end
+    if #missing > 0 then
+        print(('[%s] Missing inventory items: %s. See %s.'):format(RESOURCE, table.concat(missing, ', '), file))
     end
 end)
 

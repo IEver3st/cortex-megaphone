@@ -6,7 +6,7 @@ use_experimental_fxv2_oal 'yes'
 name 'cortex-megaphone'
 author 'GSDMODS/CORTEX'
 description 'Handheld megaphone and vehicle PA for pma-voice'
-version '1.2.0'
+version '1.3.0'
 
 dependencies { 'cortex-lib', '/onesync', 'pma-voice' }
 
@@ -20,4 +20,4 @@ files { 'web/dist/index.html', 'web/dist/assets/*', 'web/dist/barlow-condensed-O
 -- Registers the Cortex megaphone (stream/megaphone/, built by props/megaphone/build.py).
 data_file 'DLC_ITYP_REQUEST' 'stream/megaphone/cx_megaphone.ytyp'
 
-escrow_ignore { 'config.lua', 'locales/*.json', 'shared/locale.lua' }
+escrow_ignore { 'config.lua', 'locales/*.json', 'shared/locale.lua', 'install/*.lua' }

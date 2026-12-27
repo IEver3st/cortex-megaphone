@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 (2026-12-27)
+
+### Added
+- `install/` folder with ready-made item entries: `install/ox_inventory_items.lua` for `ox_inventory` and `install/qb_items.lua` for QBCore's own inventory.
+
+### Fixed
+- On `ox_inventory`, taking out the megaphone with the command or key while holding a gun no longer puts it away about a third of a second later with no message. The script now puts the gun away through `ox_inventory` first so the megaphone stays out, with ammo unchanged. Drawing a gun while holding the megaphone still puts the megaphone away.
+- Updated the `ox_inventory` item entry with `allowArmed = true` so players can use the megaphone item while holding a gun.
+- Fixed the older `ox_inventory` item entry that had `consume = 0` on its own, which did nothing when used from the inventory on Qbox.
+
+To update, replace the `cortex-megaphone` folder, keep your existing `config.lua` (there are no config changes), and restart the server. If you use the megaphone as an `ox_inventory` item, replace only the `megaphone` entry in `ox_inventory/data/items.lua` with the one from `install/ox_inventory_items.lua` (never overwrite the whole file) before restarting. Servers that only use the command or key do not need that step. Players coming from 1.1.0 still need to fully close and reopen FiveM once because of the old audio slots. Players coming from 1.2.0 do not.
+
 ## 1.2.0 (2026-12-24)
 
 ### Fixed

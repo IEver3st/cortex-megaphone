@@ -3,9 +3,9 @@ local K = MegaphoneCord
 local LONG <const>, SHORT <const> = 'cx_megaphone_cable', 'cx_megaphone_cable_end'
 local FINE <const>, REST <const>, BATCH <const> = 8, 18, 9
 local LINKS <const> = FINE + REST
-local RANGE <const>, STILL <const>, JUMP <const> = 25.0, 0.002, 0.15
+local RANGE <const>, STILL <const>, JUMP <const>, HAIR <const> = 25.0, 0.002, 0.15, 0.0008 ^ 2
 local RADIUS <const>, STIFF <const>, LOW <const>, RISE <const> = 0.045, 0.07, 0.32, 0.54
-local MIC_IN <const>, MIC_OUT <const> = -0.050, -0.150
+local MIC_IN <const> = -0.050
 local DEGREES <const> = 180.0 / math.pi
 local live, running, long, short = {}, false, nil, nil
 local weights, xs, ys, zs, px, py, pz, run = {}, {}, {}, {}, {}, {}, {}, {}
@@ -69,11 +69,16 @@ local function place(ped, links, from, out, to, down, cord)
     path(from, out, to, down, cord.low, cord.high)
     local atan, root, attach = math.atan, math.sqrt, AttachEntityToEntity
     local lx, ly, lz = xs[0], ys[0], zs[0]
+    local ax, ay, az, bx, by, bz = cord.ax, cord.ay, cord.az, cord.bx, cord.by, cord.bz
     for i = 1, #links do
         local x, y, z = xs[i], ys[i], zs[i]
-        local vx, vy, vz = x - lx, y - ly, z - lz
-        attach(links[i], ped, -1, (x + lx) * 0.5, (y + ly) * 0.5, (z + lz) * 0.5,
-            atan(root(vx * vx + vy * vy), vz) * DEGREES, 0.0, atan(vx, -vy) * DEGREES, false, false, false, true, 2, true)
+        local sx, sy, sz, ex, ey, ez = lx - ax[i], ly - ay[i], lz - az[i], x - bx[i], y - by[i], z - bz[i]
+        if sx * sx + sy * sy + sz * sz > HAIR or ex * ex + ey * ey + ez * ez > HAIR then
+            local vx, vy, vz = x - lx, y - ly, z - lz
+            attach(links[i], ped, -1, (x + lx) * 0.5, (y + ly) * 0.5, (z + lz) * 0.5,
+                atan(root(vx * vx + vy * vy), vz) * DEGREES, 0.0, atan(vx, -vy) * DEGREES, false, false, false, true, 2, true)
+            ax[i], ay[i], az[i], bx[i], by[i], bz[i] = lx, ly, lz, x, y, z
+        end
         lx, ly, lz = x, y, z
     end
 end
@@ -86,6 +91,7 @@ local function cut(cord)
         end
     end
     cord.links, cord.from, cord.lastFrom, cord.lastTo = {}, nil, nil, nil
+    cord.skipped, cord.restUntil = nil, nil
 end
 
 local function present(rig)
@@ -98,7 +104,9 @@ local function grow(rig, cord)
         local link = CreateObjectNoOffset(#cord.links < FINE and short or long, at.x, at.y, at.z - 5.0, false, false, false)
         if not link or link == 0 then return end
         SetEntityCollision(link, false, false)
-        cord.links[#cord.links + 1] = link
+        local i = #cord.links + 1
+        cord.links[i] = link
+        cord.ax[i], cord.ay[i], cord.az[i], cord.bx[i], cord.by[i], cord.bz[i] = 1e3, 1e3, 1e3, 1e3, 1e3, 1e3
     end
     cord.from = nil
 end
@@ -108,9 +116,9 @@ local function ahead(now, last)
     return #step < JUMP and step or now - now
 end
 
-local function inside(rig, entity, x, y, z)
-    local at = GetOffsetFromEntityInWorldCoords(entity, x, y, z)
-    return GetOffsetFromEntityGivenWorldCoords(rig.ped, at.x, at.y, at.z)
+local function along(v, right, forward, up)
+    local x, y, z = v.x, v.y, v.z
+    return vector3(x * right.x + y * right.y + z * right.z, x * forward.x + y * forward.y + z * forward.z, x * up.x + y * up.y + z * up.z)
 end
 
 local function draw(rig, cord, now)
@@ -121,21 +129,39 @@ local function draw(rig, cord, now)
         if not cord.near then cut(cord) end
     end
     if not cord.near then return end
+    if cord.restUntil and now < cord.restUntil and rig.steady and IsPedStill(rig.ped) then
+        cord.skipped = (cord.skipped or 0) + 1
+        return
+    end
+    cord.restUntil = nil
     if #cord.links < LINKS then
         if not present(rig) then return K.remove(rig) end
         grow(rig, cord)
     end
     local socket = cord.socket
-    local from, to = inside(rig, rig.prop, socket.x, socket.y, socket.z), inside(rig, rig.mic, 0.0, 0.0, MIC_IN)
+    local forward, right, up, origin = GetEntityMatrix(rig.ped)
+    local hornForward, hornRight, hornUp, horn = GetEntityMatrix(rig.prop)
+    local _, _, micUp, mic = GetEntityMatrix(rig.mic)
+    local from = along(horn + hornRight * socket.x + hornForward * socket.y + hornUp * socket.z - origin, right, forward, up)
+    local to = along(mic + micUp * MIC_IN - origin, right, forward, up)
     local leadFrom, leadTo = ahead(from, cord.lastFrom), ahead(to, cord.lastTo)
+    if cord.skipped then
+        local scale = 1.0 / (cord.skipped + 1)
+        leadFrom, leadTo, cord.skipped = leadFrom * scale, leadTo * scale, nil
+    end
     cord.lastFrom, cord.lastTo = from, to
-    if cord.from and #(from - cord.from) < STILL and #(to - cord.to) < STILL then return end
+    local start, finish = from + leadFrom, to + leadTo
+    local tolerance = STILL
+    if rig.steady and #cord.links == LINKS and #leadFrom < 0.0012 and #leadTo < 0.0012 then
+        cord.restUntil = now + 40
+        tolerance = 0.0028
+    end
+    if cord.from and #(start - cord.from) < tolerance and #(finish - cord.to) < tolerance then return end
     if not present(rig) then return K.remove(rig) end
-    local settled = #leadFrom < STILL and #leadTo < STILL
-    cord.from, cord.to = settled and from or nil, settled and to or nil
-    local out = inside(rig, rig.prop, socket.x + socket.out, socket.y, socket.z) - from
-    local down = (inside(rig, rig.mic, 0.0, 0.0, MIC_OUT) - to) * 10.0
-    place(rig.ped, cord.links, from + leadFrom, out, to + leadTo, down, cord)
+    cord.from, cord.to = start, finish
+    local out = along(hornRight * socket.out, right, forward, up)
+    local down = along(micUp * -1.0, right, forward, up)
+    place(rig.ped, cord.links, start, out, finish, down, cord)
 end
 
 local function ready()
@@ -155,7 +181,8 @@ local function shape(pose)
 end
 
 function K.add(rig, socket)
-    live[rig] = { socket = socket, low = shape(socket.low), high = shape(socket.high), links = {}, check = 0, near = false }
+    live[rig] = { socket = socket, low = shape(socket.low), high = shape(socket.high), links = {}, check = 0, near = false,
+        ax = {}, ay = {}, az = {}, bx = {}, by = {}, bz = {} }
     if running then return end
     running = true
     CreateThread(function()

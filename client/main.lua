@@ -91,8 +91,18 @@ M.notify = notify
 
 local function code(result) return type(result.error) == 'table' and result.error.code or 'UNKNOWN_OUTCOME' end
 
+local bag
+local function own(key)
+    if not bag then
+        local id = GetPlayerServerId(PlayerId())
+        if id <= 0 then return LocalPlayer.state[key] end
+        bag = 'player:' .. id
+    end
+    return GetStateBagValue(bag, key)
+end
+
 local function inCall()
-    local channel = tonumber(LocalPlayer.state.callChannel)
+    local channel = tonumber(own('callChannel'))
     return channel ~= nil and channel ~= 0
 end
 
@@ -314,22 +324,38 @@ end
 -- Per frame while the megaphone is out: the game's own uses of the reach keys
 -- (weapon wheel, phone) and the hands stay off. The steps come from the reach
 -- key mappings below.
+local disable = DisableControlAction
 local function reachInput()
-    for i = 1, #BLOCKED do DisableControlAction(0, BLOCKED[i], true) end
+    for i = 1, #BLOCKED do disable(0, BLOCKED[i], true) end
 end
 
 local function wheelInput()
     for i = 1, #WHEEL do DisableControlAction(0, WHEEL[i], true) end
 end
 
-local function heartbeat(current)
+local function expired(now)
+    return D.elapsed(now, ackAt) > (lease.leaseMs or 3000)
+end
+
+RegisterNetEvent('cortex-megaphone:renewed', function(id)
+    if source ~= 65535 or not active or not lease or id ~= lease.id then return end
+    local now = GetGameTimer()
+    if not expired(now) then ackAt = now end
+end)
+
+local function heartbeat(current, kind)
     while active and current == token do
         Wait(1000)
         if not active or current ~= token or not lease then break end
-        local result = request('heartbeat', { id = lease.id })
-        if current ~= token then break end
-        if not result.ok then finish(); retryAt = GetGameTimer() + 1000; break end
-        ackAt = GetGameTimer()
+        if kind == 'handheld' then
+            TriggerServerEvent('cortex-megaphone:renew', lease.id)
+        else
+            local result = request('heartbeat', { id = lease.id })
+            if current ~= token then break end
+            local now = GetGameTimer()
+            if not result.ok or expired(now) then finish(); retryAt = now + 1000; break end
+            ackAt = now
+        end
     end
 end
 
@@ -387,7 +413,7 @@ local function arm(kind)
             lease.range = range
         end
         render()
-        CreateThread(function() heartbeat(current) end)
+        CreateThread(function() heartbeat(current, kind) end)
     end)
 end
 
@@ -395,12 +421,12 @@ end
 -- The radio and phone calls win; the megaphone arms again after them.
 local function blocker()
     if not voiceReady() then return 'voice' end
-    if radioActive or LocalPlayer.state.radioActive then return 'radio' end
+    if radioActive or own('radioActive') then return 'radio' end
     if inCall() then return 'in_call' end
     if M.announcing or asking then return 'announcing' end
     if M.switching then return 'switching' end
-    local proximity = LocalPlayer.state.proximity or {}
-    if proximity.mode == 'Custom' or LocalPlayer.state.disableProximity == true then return 'busy' end
+    local proximity = own('proximity') or {}
+    if proximity.mode == 'Custom' or own('disableProximity') == true then return 'busy' end
 end
 
 -- Ten times a second while the megaphone is out or the PA is on.
@@ -408,13 +434,13 @@ local function tick(kind, now)
     local ped = PlayerPedId()
     if kind == 'vehicle' and (IsEntityDead(ped) or paVehicle(ped) ~= paCar) then setPA(false, true); return end
     if active then
-        local current = LocalPlayer.state.proximity or {}
+        local current = own('proximity') or {}
         -- Another script took over the voice range: it keeps it until it lets go.
         if current.mode ~= 'Custom' or current.distance ~= lease.range then finish(); return end
         -- The lease lapses locally too, even while a heartbeat reply is still pending.
-        if now - ackAt > (lease.leaseMs or 3000) then finish(); retryAt = now + 1000; return end
-        if not MumbleIsConnected() or radioActive or LocalPlayer.state.radioActive or inCall() or M.announcing or asking
-            or LocalPlayer.state.disableProximity == true then
+        if expired(now) then finish(); retryAt = now + 1000; return end
+        if not MumbleIsConnected() or radioActive or own('radioActive') or inCall() or M.announcing or asking
+            or own('disableProximity') == true then
             finish(); return
         end
         local now_talking = speaking()
@@ -517,6 +543,7 @@ function M.putAway(reason, quiet)
     if M.closeMenu then M.closeMenu() end
     local wait = reason == 'put_away' and pose and pose.prefix and pose:stow() or 0
     if wait > 0 then
+        if rig then rig.steady = false end
         clearHand()
         local last, mine = pose, rig
         leaving, rig, pose = rig, nil, nil
@@ -539,6 +566,18 @@ local function blocked(ped)
         or IsPedCuffed(ped) or GetSelectedPedWeapon(ped) ~= UNARMED
 end
 
+local function holster(ped, wanted)
+    if GetSelectedPedWeapon(ped) == UNARMED then return true end
+    TriggerEvent('ox_inventory:disarm', true)
+    SetCurrentPedWeapon(ped, UNARMED, true)
+    local deadline = GetGameTimer() + 1000
+    while GetSelectedPedWeapon(ped) ~= UNARMED do
+        if GetGameTimer() > deadline or not wanted() then return false end
+        Wait(0)
+    end
+    return true
+end
+
 function M.raise(ms)
     raiseUntil = math.max(raiseUntil, GetGameTimer() + ms)
 end
@@ -548,6 +587,7 @@ local function updatePose(now)
     if (active and talking) or M.announcing == 'handheld' or M.siren then M.raise(650) end
     pose:raise(prefs.raise == 'always' or bracing or now < raiseUntil)
     pose:tick(now)
+    if rig then rig.steady = pose.state == 'low' or pose.state == 'talk' end
 end
 
 -- One frame with the megaphone out. Returns a reason once it has to go away.
@@ -600,17 +640,17 @@ local function equipNow(mine, attempt)
     M.accepted = M.style
     M.families = type(granted.families) == 'table' and granted.families or nil
     M.features = type(granted.features) == 'table' and granted.features or {}
-    local model = R.load(M.style, 4000, function() return mine == equip and not M.stopped end)
+    local function wanted() return mine == equip and not M.stopped end
+    local model = R.load(M.style, 4000, wanted)
     local ped = PlayerPedId()
     local dict, prefix
     if model then dict, prefix = P.request(ped, model, 4000) end
-    local ready = dict ~= nil
+    local ready = dict ~= nil and wanted() and holster(ped, wanted)
     if not ready or M.stopped or mine ~= equip or IsPedInAnyVehicle(ped, true) or IsEntityDead(ped) then
         R.free(model)
         if not ready and mine == equip and not M.stopped then notify('unavailable') end
         return
     end
-    SetCurrentPedWeapon(ped, UNARMED, true)
     clearHand()
     rig = R.attach(ped, model)
     R.free(model)
@@ -951,6 +991,7 @@ CreateThread(function()
 end)
 
 -- Controls legend through Cortex Lib, bottom right.
+local legendPad, legendKind, legendStyle, legendFeatures
 local function hideLegend()
     if legendShown and lib and lib.hideHelp then pcall(lib.hideHelp) end
     legendShown, legendSig = false, nil
@@ -974,7 +1015,12 @@ local function updateLegend(now, kind)
     if not kind or policy == 'off' or (policy ~= 'always' and now >= legendUntil) or not (lib and lib.showHelp) then
         hideLegend(); return
     end
-    local rows = legendRows(not IsUsingKeyboard(0), kind)
+    local pad = not IsUsingKeyboard(0)
+    if IsPauseMenuActive() then legendKind = nil; return end
+    if legendShown and legendSig and pad == legendPad and kind == legendKind
+        and legendStyle == M.style and legendFeatures == M.features then return end
+    legendPad, legendKind, legendStyle, legendFeatures = pad, kind, M.style, M.features
+    local rows = legendRows(pad, kind)
     local parts = {}
     for i, row in ipairs(rows) do parts[i] = row.label .. ':' .. row.value end
     local sig = table.concat(parts, '|')
